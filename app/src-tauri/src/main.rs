@@ -1452,7 +1452,17 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
                 // Capitalize only the very start; upper case applies everywhere.
                 let t = if first || case == Case::Upper { case.apply(&t) } else { t };
                 first = false;
-                phrasex_listener::inject(0, &t);
+                // a tab in the text presses Tab (next field, e.g. user name -> password in a login box):
+                // pasted as a character it would stay in the same field
+                for (i, part) in t.split('\t').enumerate() {
+                    if i > 0 {
+                        only_text = false;
+                        phrasex_listener::send_key("Tab");
+                    }
+                    if !part.is_empty() {
+                        phrasex_listener::inject(0, part);
+                    }
+                }
                 let n = t.replace("\r\n", "\n").chars().count();
                 inserted += n;
                 if let Some(c) = after_cursor.as_mut() {
