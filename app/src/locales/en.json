@@ -177,6 +177,8 @@
   "folderHotkeyTip": "Works for every phrase in the folder and its subfolders: pressing it opens a menu to pick one.",
   "settingsAccountTab": "Account and sharing",
   "copied": "{n} copied",
+  "undone": "Undone",
+  "nothingToUndo": "Nothing to undo",
   "pasted": "Pasted",
   "ctxCopy": "Copy",
   "ctxPaste": "Paste",
@@ -198,5 +200,5 @@
   "colorApplied": "Colour applied",
   "phraseColor": "Colour",
   "phraseColorFolder": "Same as the folder",
-  "phraseColorDefault": "Grey (default)"
+  "phraseColorDefault": "Light blue (default)"
 }

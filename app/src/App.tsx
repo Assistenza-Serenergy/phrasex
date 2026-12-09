@@ -6,7 +6,7 @@ import { HotkeyInput } from "./HotkeyInput";
 import { exportLibrary, importPicked, IMPORT_ACCEPT, SettingsView } from "./Settings";
 import logo from "../src-tauri/icons/icon.png";
 import { applyTheme } from "./theme";
-import { AccountIcon, ExportIcon, FolderIcon, GearIcon, ImportIcon, PhraseIcon, TrashIcon } from "./icons";
+import { AccountIcon, ExportIcon, FolderFill, FolderIcon, GearIcon, ImportIcon, PhraseFill, PhraseIcon, TrashIcon } from "./icons";
 
 type Sel = { kind: "folder" | "entry"; id: number } | null;
 type Item = NonNullable<Sel>;
@@ -310,6 +310,20 @@ export default function App() {
     void loadTrash();
   }
 
+  /** Ctrl+Z: the library and trash as before the last change (deleted, moved, renamed, edited...). */
+  async function undo() {
+    if ((await saveCurrent()) === false) return; // pending edits first: they are a step of their own
+    try {
+      if (!(await api.undo())) return setMsg({ text: t("nothingToUndo"), error: false });
+      applySelection(sel, await refresh());
+      void loadTrash();
+      if (trashSel !== null) setTrashSel("all");
+      setMsg({ text: t("undone"), error: false });
+    } catch (e) {
+      fail(e);
+    }
+  }
+
   async function deleteForever(ids: number[] | "all") {
     try {
       if (ids === "all") await api.trashClear();
@@ -443,7 +457,9 @@ export default function App() {
     };
     if (ctrl && k === "n") return run(() => (e.shiftKey ? newFolder() : newEntry()));
     if (ctrl && k === "f") return run(() => (setView("library"), searchRef.current?.select()));
-    if (el?.closest?.("input, textarea, select, [contenteditable=true]") || view !== "library" || trashSel !== null) return;
+    if (el?.closest?.("input, textarea, select, [contenteditable=true]")) return; // text fields keep their own Ctrl+Z
+    if (ctrl && k === "z" && !e.shiftKey && view === "library") return run(() => undo());
+    if (view !== "library" || trashSel !== null) return;
     if (e.key === "Delete") return run(() => remove(multi.length ? null : sel));
     if (e.key === "F2" && sel && !isShared(sel)) return run(() => rename(sel));
     if (ctrl && k === "c" && (multi.length || sel)) {
@@ -764,7 +780,7 @@ export default function App() {
     const f = id === null ? undefined : lib?.folders.find((x) => x.id === id);
     return hex(f?.color ?? "") || "var(--folder)";
   }
-  /** Phrase icon colour: its own, its folder's ("folder"), or none (default grey). */
+  /** Phrase icon colour: its own, its folder's ("folder"), or none (default light blue). */
   const phraseColor = (e: Entry) => (e.color === "folder" ? (e.folderId === null ? "" : folderColor(e.folderId)) : hex(e.color));
   const treeProps = { tree, collapsed, isSel, onSelect: select, onToggle: toggleFolder, row: rowAttrs, dropKey, phraseColor, t };
   const group = topLevel(multi);
@@ -875,6 +891,12 @@ export default function App() {
               setMulti([]);
               void select(hits[0] ?? null); // click beside a name opens it; on the empty area new items go to the top level
             }
+          }}
+          onDoubleClick={(e) => {
+            // anywhere on a folder's row opens/closes it (the tree captures the pointer, so look under it)
+            const hit = document.elementFromPoint(e.clientX, e.clientY);
+            const id = hit?.closest(".chevron") ? null : /^f(\d+)$/.exec(hit?.closest<HTMLElement>("[data-key]")?.dataset.key ?? "")?.[1];
+            if (id) toggleFolder(Number(id));
           }}
           onContextMenu={(e) => openMenu(e, null)}
           onDragOver={(e) => (results ? undefined : dragOver(e, null, "root"))}
@@ -1105,7 +1127,7 @@ function TrashNode({ items, open, selected, group, onToggle, onSelect, onCtrl, o
         ? items.map((it) => (
             <div key={it.id} className={isSel(it.id) ? "node trashed selected" : "node trashed"} style={{ paddingLeft: 6 + 16 + 18 }} data-tkey={it.id} onContextMenu={(e) => onMenu(e, it.id)}>
               <button className="label" onClick={(e) => (e.ctrlKey || e.metaKey ? onCtrl(it.id) : onSelect(it.id))}>
-                {it.isFolder ? FolderIcon : PhraseIcon}
+                {it.isFolder ? FolderFill : PhraseFill}
                 <span className="name">{it.label || t("unnamed")}</span>
               </button>
             </div>
@@ -1174,7 +1196,7 @@ function TrashView({ items, selected, group, onSelect, onCancelGroup, onRestore,
           <ul className="trash">
             {items.map((x) => (
               <li key={x.id}>
-                {x.isFolder ? FolderIcon : PhraseIcon}
+                {x.isFolder ? FolderFill : PhraseFill}
                 <button className="name link-row" onClick={() => onSelect(x.id)}>{x.label || t("unnamed")}</button>
                 <span className="muted">{x.deletedAt.slice(0, 16)}</span>
                 <button onClick={() => void onRestore([x.id])}>{t("trashRestore")}</button>
@@ -1207,8 +1229,8 @@ function TreeFolder({ folder, depth, ...p }: TreeProps & { folder: Folder; depth
         <button className={open ? "chevron open" : "chevron"} aria-label={folder.name} aria-expanded={open} onClick={() => p.onToggle(folder.id)}>
           ›
         </button>
-        <button className="label" style={tint(folder.color)} draggable={draggable} onClick={() => p.onSelect({ kind: "folder", id: folder.id })} onDoubleClick={() => p.onToggle(folder.id)}>
-          {FolderIcon}
+        <button className="label" style={tint(folder.color)} draggable={draggable} onClick={() => p.onSelect({ kind: "folder", id: folder.id })}>
+          {FolderFill}
           <span className="name">{folder.name}</span>
         </button>
         {folder.hotkey ? <kbd>{folder.hotkey}</kbd> : null}
@@ -1237,7 +1259,7 @@ function EntryRow({ entry, depth, selected, onSelect, attrs, drop, color, t }: E
   return (
     <div className={cls} style={{ paddingLeft: 6 + depth * 16 + 18 }} data-key={`e${entry.id}`} {...rest}>
       <button className="label" style={color ? ({ "--phrase": color } as CSSProperties) : undefined} draggable={draggable} onClick={() => onSelect({ kind: "entry", id: entry.id })}>
-        {PhraseIcon}
+        {PhraseFill}
         <span className="name">{entry.name || t("unnamed")}</span>
       </button>
       {entry.trigger ? <kbd>{entry.trigger}</kbd> : entry.hotkey ? <kbd>{entry.hotkey}</kbd> : null}
@@ -1311,7 +1333,18 @@ function Editor({ draft, setDraft, folderOptions, folderColor, readOnly, nameRef
       </label>
       <label className="field grow">
         <span>{t("body")}</span>
-        <textarea ref={bodyRef} spellCheck value={draft.body} onChange={(e) => set("body", e.target.value)} />
+        <textarea
+          ref={bodyRef}
+          spellCheck
+          value={draft.body}
+          onChange={(e) => set("body", e.target.value)}
+          onKeyDown={(e) => {
+            // Tab writes a tab (= next field when the phrase is inserted); Shift+Tab still leaves the box
+            if (e.key !== "Tab" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+            e.preventDefault();
+            document.execCommand("insertText", false, "\t"); // keeps Ctrl+Z and fires onChange
+          }}
+        />
       </label>
       <div className="macros">
         <span className="muted">{t("insertMacro")}</span>
@@ -1384,7 +1417,7 @@ function Editor({ draft, setDraft, folderOptions, folderColor, readOnly, nameRef
             <span className="dot" style={{ background: folderColor }} />
           </label>
           {draft.color === "folder" ? null : (
-            <ColorPicker value={draft.color} special={[["", "var(--muted)", t("phraseColorDefault")]]} onChange={(c) => set("color", c)} t={t} />
+            <ColorPicker value={draft.color} special={[["", "var(--phrase-color)", t("phraseColorDefault")]]} onChange={(c) => set("color", c)} t={t} />
           )}
         </div>
       </div>

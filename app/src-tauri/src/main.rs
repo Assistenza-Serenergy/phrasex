@@ -7,7 +7,7 @@ mod cloud;
 
 use phrasex_engine::macros::{self, Action, Context, DateTime, Field, FieldKind};
 use phrasex_engine::{Case, Engine, Key, Mode, Options, Snippet};
-use phrasex_store::{Entry, Folder, Store};
+use phrasex_store::{sync::Library as Snapshot, Entry, Folder, Store, TrashRow};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
@@ -40,6 +40,50 @@ struct AppState {
     no_expand: AtomicBool,
     /// A shortcut field is recording: global hotkeys are off so it receives the keys.
     recording: AtomicBool,
+    undo: Mutex<Undo>,
+}
+
+/// Ctrl+Z in the main window: the own library and the trash before each change, newest last.
+#[derive(Default)]
+struct Undo {
+    steps: Vec<(Snapshot, Vec<TrashRow>)>,
+    /// what the newest step was for: repeated edits of one item (autosave while typing) make one step
+    last_key: String,
+}
+
+const UNDO_STEPS: usize = 50;
+
+/// Call before changing the library (store locked): Ctrl+Z comes back to this state.
+/// A non-empty `key` equal to the previous one adds no step.
+fn remember(state: &AppState, store: &Store, key: &str) {
+    let mut u = state.undo.lock().unwrap();
+    if !key.is_empty() && u.last_key == key {
+        return;
+    }
+    u.last_key = key.to_string();
+    if let (Ok(lib), Ok(trash)) = (store.sync_snapshot(), store.trash_rows()) {
+        u.steps.push((lib, trash));
+        if u.steps.len() > UNDO_STEPS {
+            u.steps.remove(0);
+        }
+    }
+}
+
+/// Ctrl+Z: the library (and trash) as before the last change. `false` = nothing left to undo.
+#[tauri::command]
+fn undo(app: AppHandle, state: State<AppState>) -> Res<bool> {
+    let mut store = state.store.lock().unwrap();
+    let Some((lib, trash)) = ({
+        let mut u = state.undo.lock().unwrap();
+        u.last_key.clear();
+        u.steps.pop()
+    }) else {
+        return Ok(false);
+    };
+    store.restore(&lib).map_err(err)?;
+    store.set_trash_rows(&trash).map_err(err)?;
+    reload(&app, &store)?;
+    Ok(true)
 }
 
 struct Choice {
@@ -402,6 +446,8 @@ fn sync_round(app: &AppHandle) -> Res<()> {
             let _ = store.backup_to(&dir.join(format!("phrasex-cambio-account-{}.db", today())));
         }
         store.apply_sync(&target).map_err(err)?;
+        // undo steps predate what came from the other PC: going back would also undo that
+        *state.undo.lock().unwrap() = Undo::default();
         drop(store);
         // reload registers hotkeys on the main thread: never from here while holding the store lock
         let h = app.clone();
@@ -580,6 +626,7 @@ fn save_entry(app: AppHandle, state: State<AppState>, entry: EntryDto) -> Res<i6
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[entry.id], &[entry.folder_id])?;
+    remember(&state, &store, &if entry.id == 0 { String::new() } else { format!("e{}", entry.id) });
     let trigger = entry.trigger.trim();
     let id = store
         .save(&Entry {
@@ -607,6 +654,7 @@ fn save_entry(app: AppHandle, state: State<AppState>, entry: EntryDto) -> Res<i6
 fn reorder_entries(app: AppHandle, state: State<AppState>, ids: Vec<i64>) -> Res<()> {
     let mut store = state.store.lock().unwrap();
     own_only(&store, &ids, &[])?;
+    remember(&state, &store, "");
     store.reorder(&ids).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -619,6 +667,7 @@ fn set_folder_color(app: AppHandle, state: State<AppState>, id: i64, color: Stri
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
+    remember(&state, &store, "");
     store.set_folder_color(id, (!color.is_empty()).then_some(color.as_str())).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -629,6 +678,7 @@ fn set_folder_color(app: AppHandle, state: State<AppState>, id: i64, color: Stri
 fn apply_folder_color(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
+    remember(&state, &store, "");
     let folders = store.folders().map_err(err)?;
     let color = folders.iter().find(|f| f.id == id).ok_or("folder_missing")?.color.clone();
     let keep = subtree(&folders.iter().map(|f| (f.id, f.parent_id)).collect::<Vec<_>>(), id);
@@ -646,6 +696,7 @@ fn apply_folder_color(app: AppHandle, state: State<AppState>, id: i64) -> Res<()
 fn sort_folder(app: AppHandle, state: State<AppState>, folder_id: Option<i64>) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[folder_id])?;
+    remember(&state, &store, "");
     store.sort_folder(folder_id).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -654,6 +705,7 @@ fn sort_folder(app: AppHandle, state: State<AppState>, folder_id: Option<i64>) -
 fn delete_entry(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[id], &[])?;
+    remember(&state, &store, "");
     if let Some(mut e) = store.entries().map_err(err)?.into_iter().find(|e| e.id == id) {
         let (name, parent) = (e.name.clone(), e.folder_id.take());
         let file = snapshot(vec![], vec![e])?;
@@ -667,6 +719,7 @@ fn delete_entry(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
 fn add_folder(app: AppHandle, state: State<AppState>, parent_id: Option<i64>, name: String) -> Res<i64> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[parent_id])?;
+    remember(&state, &store, "");
     let id = store.add_folder(parent_id, name.trim()).map_err(err)?;
     reload(&app, &store)?;
     Ok(id)
@@ -676,6 +729,7 @@ fn add_folder(app: AppHandle, state: State<AppState>, parent_id: Option<i64>, na
 fn rename_folder(app: AppHandle, state: State<AppState>, id: i64, name: String) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
+    remember(&state, &store, &format!("rf{id}"));
     store.rename_folder(id, name.trim()).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -688,6 +742,7 @@ fn set_folder_hotkey(app: AppHandle, state: State<AppState>, id: i64, hotkey: St
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
+    remember(&state, &store, &format!("hf{id}"));
     store.set_folder_hotkey(id, Some(hotkey).filter(|h| !h.is_empty())).map_err(err)?;
     let (_, failed, _) = reload(&app, &store)?;
     if failed.contains(&id) {
@@ -700,6 +755,7 @@ fn set_folder_hotkey(app: AppHandle, state: State<AppState>, id: i64, hotkey: St
 fn move_folder(app: AppHandle, state: State<AppState>, id: i64, parent_id: Option<i64>) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id), parent_id])?;
+    remember(&state, &store, "");
     if !store.move_folder(id, parent_id).map_err(err)? {
         return Err("folder_loop".into());
     }
@@ -710,6 +766,7 @@ fn move_folder(app: AppHandle, state: State<AppState>, id: i64, parent_id: Optio
 fn delete_folder(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
+    remember(&state, &store, "");
     let (file, name, parent) = folder_snapshot(&store, id)?;
     store.add_trash(&name, true, parent, &serde_json::to_string(&file).map_err(err)?).map_err(err)?;
     store.delete_folder(id).map_err(err)?;
@@ -1054,6 +1111,7 @@ fn import_snapshot(store: &mut Store, report: &mut ImportReport, file: ExportFil
 fn paste_items(app: AppHandle, state: State<AppState>, folders: Vec<i64>, entries: Vec<i64>, target: Option<i64>) -> Res<ImportReport> {
     let mut store = state.store.lock().unwrap();
     own_only(&store, &[], &[target])?;
+    remember(&state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     for id in folders {
         let (file, _, _) = folder_snapshot(&store, id)?;
@@ -1073,6 +1131,7 @@ fn paste_items(app: AppHandle, state: State<AppState>, folders: Vec<i64>, entrie
 fn import_data(app: AppHandle, state: State<AppState>, content: String, file_name: String) -> Res<ImportReport> {
     import_check(&content, &file_name)?;
     let mut store = state.store.lock().unwrap();
+    remember(&state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     let file: Option<ExportFile> = if content.trim_start().starts_with('{') {
         Some(serde_json::from_str(&content).map_err(|_| "import_invalid".to_string())?)
@@ -1141,6 +1200,7 @@ fn trash(state: State<AppState>) -> Res<Vec<TrashDto>> {
 #[tauri::command]
 fn trash_restore(app: AppHandle, state: State<AppState>, id: i64) -> Res<ImportReport> {
     let mut store = state.store.lock().unwrap();
+    remember(&state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     let Some((parent, payload)) = store.trash_entry(id).map_err(err)? else { return Ok(report) };
     let file: ExportFile = serde_json::from_str(&payload).map_err(err)?;
@@ -1153,12 +1213,16 @@ fn trash_restore(app: AppHandle, state: State<AppState>, id: i64) -> Res<ImportR
 /// Deletes one trashed item for good.
 #[tauri::command]
 fn trash_delete(state: State<AppState>, id: i64) -> Res<()> {
-    state.store.lock().unwrap().take_trash(id).map(drop).map_err(err)
+    let store = state.store.lock().unwrap();
+    remember(&state, &store, "");
+    store.take_trash(id).map(drop).map_err(err)
 }
 
 #[tauri::command]
 fn trash_clear(state: State<AppState>) -> Res<()> {
-    state.store.lock().unwrap().clear_trash().map_err(err)
+    let store = state.store.lock().unwrap();
+    remember(&state, &store, "");
+    store.clear_trash().map_err(err)
 }
 
 /// Minimal CSV: `,` or `;` separator (auto), double quotes with "" escapes, multi-line quoted cells.
@@ -1222,6 +1286,7 @@ const AUTOCORRECT_IT: &[(&str, &str)] = &[
 #[tauri::command]
 fn install_autocorrect(app: AppHandle, state: State<AppState>) -> Res<usize> {
     let store = state.store.lock().unwrap();
+    remember(&state, &store, "");
     let folder = store.add_folder(None, "Autocorrezione").map_err(err)?;
     let mut added = 0;
     for (wrong, right) in AUTOCORRECT_IT {
@@ -1291,6 +1356,7 @@ fn clip_clear(state: State<AppState>) -> Res<()> {
 #[tauri::command]
 fn clip_to_phrase(app: AppHandle, state: State<AppState>, id: i64) -> Res<i64> {
     let store = state.store.lock().unwrap();
+    remember(&state, &store, "");
     let text = match store.clip(id).map_err(err)? {
         Some((text, None)) => text,
         _ => return Err("not found".into()), // gone, or a picture
@@ -1316,15 +1382,29 @@ fn popup_hide(app: AppHandle, state: State<AppState>) {
 }
 
 /// Several phrases share what was typed (or pressed): ask which one, next to the caret.
+/// The chooser renders while hidden, measures itself and calls `choice_reveal`, so it appears
+/// at once, already filled and sized to its content.
 fn offer_choice(app: &AppHandle, choice: Choice) {
+    let ids = choice.ids.clone();
     *app.state::<AppState>().choice.lock().unwrap() = Some(choice);
-    show_popup(app, "choose");
+    let _ = app.emit_to("popup", "popup-show", serde_json::json!({ "mode": "choose", "ids": ids }));
+    // the page never answered (still loading, or broken): show it anyway at a usual size
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let hidden = app.get_webview_window("popup").is_some_and(|w| !w.is_visible().unwrap_or(true));
+        if hidden && app.state::<AppState>().choice.lock().unwrap().is_some() {
+            reveal_popup(&app, true, 440.0, 330.0);
+        }
+    });
 }
 
-/// Phrase ids the chooser must list, in order.
+/// The chooser is rendered and `height` (logical px) tall: show it.
 #[tauri::command]
-fn choice_pending(state: State<AppState>) -> Option<Vec<i64>> {
-    state.choice.lock().unwrap().as_ref().map(|c| c.ids.clone())
+fn choice_reveal(app: AppHandle, state: State<AppState>, height: f64) {
+    if state.choice.lock().unwrap().is_some() {
+        reveal_popup(&app, true, 440.0, height.clamp(80.0, 640.0));
+    }
 }
 
 /// Inserts the picked phrase in place of the typed abbreviation; `None` = cancel (the text stays as typed).
@@ -1441,6 +1521,7 @@ impl Context for AppContext<'_> {
 /// Returns how many characters were inserted (for undo), `None` if cancelled.
 fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option<usize> {
     let _one_at_a_time = DELIVER.lock().unwrap_or_else(|p| p.into_inner());
+    let form_fill = body.contains('\t'); // user name <Tab> password: see the Text action below
     let actions = macros::render_actions(body, &AppContext { app });
     phrasex_listener::restore_focus();
     let actions = actions?;
@@ -1453,14 +1534,22 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
                 let t = if first || case == Case::Upper { case.apply(&t) } else { t };
                 first = false;
                 // a tab in the text presses Tab (next field, e.g. user name -> password in a login box):
-                // pasted as a character it would stay in the same field
-                for (i, part) in t.split('\t').enumerate() {
-                    if i > 0 {
-                        only_text = false;
-                        phrasex_listener::send_key("Tab");
+                // pasted as a character it would stay in the same field. In such a form phrase a line
+                // break presses Enter (log in); elsewhere it stays a line break, so chats don't send early.
+                for piece in t.split_inclusive(|c| c == '\t' || (form_fill && c == '\n')) {
+                    let (text, key) = match piece.strip_suffix('\t') {
+                        Some(text) => (text, Some("Tab")),
+                        None => match piece.strip_suffix('\n').filter(|_| form_fill) {
+                            Some(text) => (text.trim_end_matches('\r'), Some("Enter")),
+                            None => (piece, None),
+                        },
+                    };
+                    if !text.is_empty() {
+                        phrasex_listener::inject(0, text);
                     }
-                    if !part.is_empty() {
-                        phrasex_listener::inject(0, part);
+                    if let Some(k) = key {
+                        only_text = false;
+                        phrasex_listener::send_key(k);
                     }
                 }
                 let n = t.replace("\r\n", "\n").chars().count();
@@ -1677,15 +1766,14 @@ fn show_main(app: &AppHandle) {
 
 /// Opens the search popup ("phrases" or "clips") next to the mouse, inside the current monitor.
 fn show_popup(app: &AppHandle, mode: &str) {
+    let _ = app.emit_to("popup", "popup-show", serde_json::json!({ "mode": mode, "ids": [] })); // repaint before it shows
+    reveal_popup(app, false, 460.0, 440.0);
+}
+
+/// Sizes and places the popup (the chooser at the caret, the search popup at the mouse) and shows it.
+fn reveal_popup(app: &AppHandle, choosing: bool, lw: f64, lh: f64) {
     let Some(w) = app.get_webview_window("popup") else { return };
-    let choosing = mode == "choose";
     let (x, y) = if choosing { phrasex_listener::caret_pos() } else { None }.unwrap_or_else(phrasex_listener::cursor_pos);
-    let (lw, lh) = if choosing {
-        let rows = app.state::<AppState>().choice.lock().unwrap().as_ref().map_or(1, |c| c.ids.len().min(6));
-        (440.0, 196.0 + 42.0 * rows as f64)
-    } else {
-        (460.0, 440.0)
-    };
     let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
     let scale = w.scale_factor().unwrap_or(1.0);
     let size = tauri::PhysicalSize::new((lw * scale) as u32, (lh * scale) as u32);
@@ -1698,12 +1786,14 @@ fn show_popup(app: &AppHandle, mode: &str) {
         }
     }
     let _ = w.set_position(PhysicalPosition::new(px, py));
+    if let Ok(hwnd) = w.hwnd() {
+        phrasex_listener::no_transitions(hwnd.0 as isize); // no Windows fade-in: there at once
+    }
     let _ = w.show();
     if let (true, Ok(hwnd)) = (choosing, w.hwnd()) {
         phrasex_listener::force_foreground(hwnd.0 as isize); // the user is typing in another app
     }
     let _ = w.set_focus();
-    let _ = app.emit_to("popup", "popup-show", mode);
 }
 
 fn main() {
@@ -1761,12 +1851,13 @@ fn main() {
             main_window: AtomicIsize::new(0),
             no_expand: AtomicBool::new(false),
             recording: AtomicBool::new(false),
+            undo: Mutex::new(Undo::default()),
         })
         .invoke_handler(tauri::generate_handler![
             library, save_entry, delete_entry, add_folder, rename_folder, set_folder_hotkey, reorder_entries, sort_folder, paste_items, set_folder_color, apply_folder_color, move_folder, delete_folder, set_paused,
             settings, save_settings, running_apps, popup_insert, popup_hide, form_pending, form_submit,
-            clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, export_data, import_data, open_backups, install_autocorrect,
-            trash, trash_restore, trash_delete, trash_clear, choice_pending, choice_pick, set_no_expand, set_recording_hotkey,
+            clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, choice_reveal, export_data, import_data, open_backups, install_autocorrect,
+            trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, set_no_expand, set_recording_hotkey,
             sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_install
         ])
         .setup(move |app| {

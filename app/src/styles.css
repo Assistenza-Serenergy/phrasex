@@ -12,7 +12,8 @@
   --input: #ffffff;
   --danger: #c0262d;
   --kbd: #f4f4f4;
-  --folder: #b8860b; /* yellow folders, like Windows (dark enough for 3:1 on white) */
+  --folder: #e0a800; /* yellow folders, like Windows */
+  --phrase-color: #1f8ae0; /* light-blue text lines on the phrase page */
   --input-border: #8f8f8f; /* field edges need 3:1 */
   --font: Calibri, Carlito, "Segoe UI", system-ui, sans-serif;
   --serif: var(--font);
@@ -37,6 +38,7 @@
     --danger: #ff6b6b;
     --kbd: #1a1a1a;
     --folder: #f5c542;
+    --phrase-color: #3aa0f2;
     --input-border: #6a6a6a;
     color-scheme: dark;
   }
@@ -55,6 +57,7 @@
   --danger: #ff6b6b;
   --kbd: #1a1a1a;
   --folder: #f5c542;
+  --phrase-color: #3aa0f2;
   --input-border: #6a6a6a;
   color-scheme: dark;
 }
@@ -214,13 +217,14 @@ select { cursor: pointer; }
 .trash button { padding: 2px 10px; font-size: 12px; }
 
 /* ---------- chooser: several phrases share an abbreviation or shortcut ---------- */
-.chooser { outline: none; }
+.chooser { outline: none; height: auto; } /* as tall as its content: the window is sized to it */
 .chooser-title { padding: 10px 14px 6px; font: 600 15px/1.2 var(--serif); }
-.chooser .popup-list { flex: 0 1 auto; }
+.chooser .popup-list { flex: none; max-height: 258px; } /* 6 rows, then it scrolls */
 .chooser-num { width: 16px; color: var(--muted); font: 12px/1 var(--font); text-align: right; flex: none; }
-.chooser-preview { flex: 1; min-height: 0; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; gap: 4px; }
+.chooser-preview { flex: none; max-height: 150px; margin: 0 10px 8px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; display: flex; flex-direction: column; gap: 4px; }
 .chooser-path { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.chooser-body { white-space: pre-wrap; overflow: auto; font-size: 12.5px; }
+.chooser-bodies { display: grid; min-height: 0; overflow: auto; }
+.chooser-body { grid-area: 1 / 1; white-space: pre-wrap; font-size: 12.5px; line-height: 1.45; } /* the phrase, up to ~6 lines, then it scrolls */
 .shared-note { margin: -4px 0 0; font-size: 12px; }
 
 /* ---------- tree: drag & drop, context menu ---------- */
@@ -298,7 +302,15 @@ button.paused-badge { color: var(--danger); border-color: var(--danger); }
 .swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; padding: 0; border: 0; }
 .editor button.danger { color: var(--danger); }
 .editor button.danger .icon { color: currentColor; }
-.node .label > .icon:not(.folder-icon) { color: var(--phrase, var(--muted)); }
+.node .label > .icon:not(.folder-icon) { color: var(--phrase, var(--phrase-color)); }
+/* filled library icons (tree, trash, popup) */
+.folder-fill, .phrase-fill { width: 18px; height: 18px; }
+.folder-fill .back { fill: color-mix(in oklch, var(--folder) 72%, black); }
+.folder-fill .front { fill: var(--folder); stroke: color-mix(in oklch, var(--folder) 62%, black); stroke-width: .6; }
+.phrase-fill .page { fill: #f7f9fc; stroke: #7d8590; stroke-width: .7; }
+.phrase-fill .fold { fill: #dce2ea; stroke: #7d8590; stroke-width: .7; stroke-linejoin: round; }
+.phrase-fill .lines { fill: none; stroke: var(--phrase, var(--phrase-color)); stroke-width: 1.1; stroke-linecap: round; }
+.node.trashed .icon, .trash li .icon, .node.disabled .icon { opacity: .5; }
 .field-note { margin: -8px 0 0; font-size: 12px; }
 .dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px var(--input-border); }
 .row.top { align-items: flex-start; }

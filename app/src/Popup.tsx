@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { api, type Clip, type Entry, type Folder, type Lang, type Settings } from "./api";
 import { resolveLang, translator } from "./i18n";
-import { PhraseIcon } from "./icons";
+import { PhraseFill } from "./icons";
 import { applyTheme } from "./theme";
 
 type Item = Entry & { folder: string };
@@ -49,15 +50,27 @@ export function Popup() {
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  const itemsRef = useRef<Item[]>([]); // latest library, readable inside show()
 
-  async function load(next: Mode) {
-    setMode(next);
-    setQuery("");
-    setIndex(0);
-    if (next === "choose") rootRef.current?.focus();
-    else inputRef.current?.focus();
-    const [lib, settings, history, ids] = await Promise.all([api.library(), api.settings(), api.clips(), next === "choose" ? api.choicePending() : null]);
-    setChooseIds(ids ?? []);
+  /** Called while the window is still hidden: draw at once from what is already loaded, then refresh. */
+  async function show(next: Mode, ids: number[]) {
+    flushSync(() => {
+      setMode(next);
+      setQuery("");
+      setIndex(0);
+      setChooseIds(ids);
+    });
+    if (next === "clips") void api.clips().then(setClips);
+    const fresh = refresh();
+    if (next !== "choose") return void fresh;
+    if (!ids.every((id) => itemsRef.current.some((e) => e.id === id))) await fresh; // a phrase new since the last load
+    // the chooser is as tall as its content: Rust shows it at that size
+    await api.choiceReveal(Math.ceil(rootRef.current?.getBoundingClientRect().height ?? 330));
+    rootRef.current?.focus();
+  }
+
+  async function refresh() {
+    const [lib, settings] = await Promise.all([api.library(), api.settings()]);
     const byId = new Map(lib.folders.map((f) => [f.id, f]));
     const path = (id: number | null): string => {
       const f = id === null ? undefined : byId.get(id);
@@ -70,22 +83,25 @@ export function Popup() {
       name: (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }),
       tree: (a, b) => tree.get(a.id)! - tree.get(b.id)!,
     };
-    setItems(
-      lib.entries
-        .filter((e) => e.enabled)
-        .map((e) => ({ ...e, folder: path(e.folderId) }))
-        .toSorted(order[settings.popupSort] ?? order.uses),
-    );
-    setClips(history);
-    setLang(resolveLang(settings.lang));
+    itemsRef.current = lib.entries
+      .filter((e) => e.enabled)
+      .map((e) => ({ ...e, folder: path(e.folderId) }))
+      .toSorted(order[settings.popupSort] ?? order.uses);
+    flushSync(() => {
+      setItems(itemsRef.current);
+      setLang(resolveLang(settings.lang));
+    });
     applyTheme(settings.theme);
   }
 
   useEffect(() => {
-    void load("phrases");
-    const unShow = listen<Mode>("popup-show", (ev) => void load(ev.payload === "clips" || ev.payload === "choose" ? ev.payload : "phrases"));
+    void refresh();
+    const unShow = listen<{ mode: Mode; ids: number[] }>("popup-show", ({ payload }) =>
+      void show(payload.mode === "clips" || payload.mode === "choose" ? payload.mode : "phrases", payload.ids ?? []),
+    );
     const unFocus = getCurrentWebviewWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) void api.popupHide();
+      else document.querySelector<HTMLElement>(".chooser, .popup-search")?.focus(); // drawn while hidden: take the keys now
     });
     return () => {
       void unShow.then((f) => f());
@@ -128,6 +144,7 @@ export function Popup() {
   }
 
   function switchMode(next: Mode) {
+    if (next === "clips") void api.clips().then(setClips);
     setMode(next);
     setIndex(0);
     inputRef.current?.focus();
@@ -171,7 +188,12 @@ export function Popup() {
         {sel ? (
           <div className="chooser-preview">
             <div className="chooser-path">{sel.folder || t("noFolderPath")}</div>
-            <div className="chooser-body">{sel.body}</div>
+            {/* every phrase stacked in one cell, only the selected one visible: the box keeps the height of the longest */}
+            <div className="chooser-bodies">
+              {chosen.map((e) => (
+                <div key={e.id} className="chooser-body" style={e === sel ? undefined : { visibility: "hidden" }}>{e.body}</div>
+              ))}
+            </div>
           </div>
         ) : null}
         <footer className="popup-hint"><span>{t("chooseHint")}</span></footer>
@@ -215,7 +237,7 @@ export function Popup() {
           ? phraseResults.map((e, i) => (
               <li key={e.id} role="option" aria-selected={i === current} className={i === current ? "active" : undefined} onMouseMove={() => i !== current && setIndex(i)} onClick={() => choose(i)}>
                 <div className="popup-row">
-                  {PhraseIcon}
+                  {PhraseFill}
                   <span className="popup-name">{e.name || t("unnamed")}</span>
                   {e.trigger ? <kbd>{e.trigger}</kbd> : null}
                 </div>

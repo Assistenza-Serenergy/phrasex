@@ -103,6 +103,9 @@ CREATE TABLE trash (
 );
 ";
 
+/// A trash row as stored: id, label, is_folder, parent_id, payload, deleted_at.
+pub type TrashRow = (i64, String, bool, Option<i64>, String, String);
+
 /// Days a deleted item stays in the trash before it is dropped for good.
 pub const TRASH_DAYS: i64 = 30;
 
@@ -467,6 +470,26 @@ impl Store {
 
     pub fn clear_trash(&self) -> Result<()> {
         self.db.execute("DELETE FROM trash", []).map(drop)
+    }
+
+    /// The whole trash (id, label, is_folder, parent_id, payload, deleted_at), for undo.
+    pub fn trash_rows(&self) -> Result<Vec<TrashRow>> {
+        let mut st = self.db.prepare("SELECT id, label, is_folder, parent_id, payload, deleted_at FROM trash")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))?;
+        rows.collect()
+    }
+
+    /// Puts the trash back as `trash_rows` gave it.
+    pub fn set_trash_rows(&mut self, rows: &[TrashRow]) -> Result<()> {
+        let tx = self.db.transaction()?;
+        tx.execute("DELETE FROM trash", [])?;
+        for (id, label, is_folder, parent, payload, at) in rows {
+            tx.execute(
+                "INSERT INTO trash (id, label, is_folder, parent_id, payload, deleted_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![id, label, is_folder, parent, payload, at],
+            )?;
+        }
+        tx.commit()
     }
 
     /// Counts one use of a phrase (for the most-used-first order).

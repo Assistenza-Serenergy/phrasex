@@ -260,6 +260,27 @@ impl Store {
         tx.commit()
     }
 
+    /// Undo: makes the own library `old` again. What differs from now is stamped now, so the
+    /// restored state also wins the next sync (with its old stamp it would lose to the edit, or to
+    /// the tombstone of what was deleted). Settings and usage counts stay as they are.
+    pub fn restore(&mut self, old: &Library) -> Result<()> {
+        let cur = self.sync_snapshot()?;
+        let now: String = self.db.query_row(&format!("SELECT {NOW}"), [], |r| r.get(0))?;
+        let mut lib = old.clone();
+        lib.settings = None;
+        for f in lib.folders.iter_mut().filter(|f| !cur.folders.contains(f)) {
+            f.updated_at.clone_from(&now);
+        }
+        for s in lib.snippets.iter_mut().filter(|s| !cur.snippets.contains(s)) {
+            s.updated_at.clone_from(&now);
+        }
+        let live: HashSet<String> = lib.folders.iter().map(|f| f.uid.clone()).chain(lib.snippets.iter().map(|s| s.uid.clone())).collect();
+        let gone: Vec<String> = cur.folders.iter().map(|f| &f.uid).chain(cur.snippets.iter().map(|s| &s.uid)).filter(|u| !live.contains(*u)).cloned().collect();
+        lib.tombstones = cur.tombstones.into_iter().filter(|t| !live.contains(&t.uid)).collect();
+        lib.tombstones.extend(gone.into_iter().map(|uid| Tombstone { uid, deleted_at: now.clone() }));
+        self.apply_sync(&lib)
+    }
+
     /// Replaces the libraries shared with this user. Each one becomes a top-level folder named after
     /// its owner, holding the owner's tree (read-only; shortcuts stay with the owner).
     pub fn set_shared(&mut self, shares: &[Share]) -> Result<()> {
@@ -346,6 +367,27 @@ mod tests {
         s.delete_folder(f).unwrap();
         let gone: Vec<String> = s.sync_snapshot().unwrap().tombstones.into_iter().map(|t| t.uid).collect();
         assert!(gone.contains(&a_uid) && gone.contains(&snap.folders[0].uid), "cascade wrote tombstones: {gone:?}");
+    }
+
+    #[test]
+    fn restore_undoes_delete_and_add_and_wins_the_next_sync() {
+        let mut s = Store::open_in_memory().unwrap();
+        let f = s.add_folder(None, "F").unwrap();
+        s.save(&Entry::new(Some(f), "a", "a", "x")).unwrap();
+        let before = s.sync_snapshot().unwrap();
+        s.delete_folder(f).unwrap();
+        s.save(&Entry::new(None, "new", "n", "y")).unwrap();
+        let after = s.sync_snapshot().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(2)); // stamps have ms precision; a person is slower
+        s.restore(&before).unwrap();
+        let back = s.sync_snapshot().unwrap();
+        let names = |l: &Library| l.snippets.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&back), ["a"]);
+        assert_eq!(back.folders.len(), 1);
+        assert!(back.tombstones.iter().all(|t| t.uid != before.folders[0].uid), "restored folder not tombstoned");
+        // the other PC still has the state before the undo: the undo must win the merge
+        assert_eq!(names(&merge(&after, &back)), ["a"]);
+        assert_eq!(merge(&after, &back).folders.len(), 1);
     }
 
     #[test]

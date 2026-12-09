@@ -177,6 +177,8 @@
   "folderHotkeyTip": "Vale per tutte le frasi della cartella e delle sottocartelle: premendola si apre un menu per sceglierne una.",
   "settingsAccountTab": "Account e condivisione",
   "copied": "{n} copiati",
+  "undone": "Annullato",
+  "nothingToUndo": "Niente da annullare",
   "pasted": "Incollato",
   "ctxCopy": "Copia",
   "ctxPaste": "Incolla",
@@ -198,5 +200,5 @@
   "colorApplied": "Colore applicato",
   "phraseColor": "Colore",
   "phraseColorFolder": "Come la cartella",
-  "phraseColorDefault": "Grigio (predefinito)"
+  "phraseColorDefault": "Azzurro (predefinito)"
 }

@@ -251,6 +251,15 @@ pub fn force_foreground(hwnd: isize) {
     }
 }
 
+/// Turns off Windows' open/close animation for a window, so a popup shows the moment it is asked to.
+pub fn no_transitions(hwnd: isize) {
+    use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
+    let on: i32 = 1;
+    unsafe {
+        DwmSetWindowAttribute(hwnd as HWND, DWMWA_TRANSITIONS_FORCEDISABLED as u32, &on as *const i32 as *const _, 4);
+    }
+}
+
 /// Closes the focused browser tab with Ctrl+W when its window title starts with `title` and it is not
 /// one of ours. Used for the page the Google sign-in ends on: browsers don't let a page close a tab it
 /// didn't open itself. Returns whether it did.
