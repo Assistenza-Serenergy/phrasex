@@ -1524,7 +1524,21 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
     let form_fill = body.contains('\t'); // user name <Tab> password: see the Text action below
     let actions = macros::render_actions(body, &AppContext { app });
     phrasex_listener::restore_focus();
-    let actions = actions?;
+    let mut actions = actions?;
+    // line breaks at the very end of the phrase press Enter (confirm a login or a form); inside the
+    // text they stay line breaks. Not with {cursor}: the caret goes back into the text afterwards.
+    let mut enters = 0;
+    if !actions.iter().any(|a| matches!(a, Action::Cursor)) {
+        if let Some(Action::Text(t)) = actions.last_mut() {
+            while t.ends_with('\n') {
+                t.pop();
+                if t.ends_with('\r') {
+                    t.pop();
+                }
+                enters += 1;
+            }
+        }
+    }
     phrasex_listener::inject(backspaces, "");
     let (mut inserted, mut after_cursor, mut only_text, mut first) = (0usize, None::<usize>, true, true);
     for action in actions {
@@ -1572,6 +1586,10 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
                 phrasex_listener::open(&target);
             }
         }
+    }
+    for _ in 0..enters {
+        only_text = false;
+        phrasex_listener::send_key("Enter");
     }
     if let Some(n) = after_cursor {
         phrasex_listener::press_left(n);
