@@ -120,13 +120,23 @@ pub fn recent_apps() -> Vec<String> {
 }
 
 /// Taskbar / tray overflow: they get the focus while the user opens our tray menu.
-unsafe fn is_shell(hwnd: HWND) -> bool {
+unsafe fn class_of(hwnd: HWND) -> String {
     let mut class = [0u16; 64];
     let n = GetClassNameW(hwnd, class.as_mut_ptr(), class.len() as i32).max(0) as usize;
+    String::from_utf16_lossy(&class[..n])
+}
+
+unsafe fn is_shell(hwnd: HWND) -> bool {
     matches!(
-        String::from_utf16_lossy(&class[..n]).as_str(),
+        class_of(hwnd).as_str(),
         "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" | "NotifyIconOverflowWindow" | "TopLevelWindowForOverflowXamlIsland"
     )
+}
+
+/// Terminals (classic console, Windows Terminal, Git Bash): a synthetic Ctrl+V reaches the program as
+/// a literal ^V (e.g. PowerShell Read-Host), so text is typed there instead of pasted.
+unsafe fn is_console(hwnd: HWND) -> bool {
+    matches!(class_of(hwnd).as_str(), "ConsoleWindowClass" | "CASCADIA_HOSTING_WINDOW_CLASS" | "mintty")
 }
 
 unsafe fn window_pid(hwnd: HWND) -> u32 {
@@ -411,11 +421,13 @@ pub fn inject(backspaces: usize, text: &str) {
     wait_modifiers_released();
     // Each stroke is one SendInput (modifiers + key), followed by a short pause.
     let mut strokes: Vec<Vec<INPUT>> = (0..backspaces).map(|_| press(VK_BACK, 0)).collect();
-    let paste_it = text.contains('\n') || text.chars().count() > PASTE_MIN_CHARS;
+    let fg = unsafe { GetForegroundWindow() };
+    // In a terminal a line break is Enter anyway (user name <Enter> password at a prompt).
+    let paste_it = !unsafe { is_console(fg) } && (text.contains('\n') || text.chars().count() > PASTE_MIN_CHARS);
     if !paste_it {
-        let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), null_mut())) };
+        let layout = unsafe { GetKeyboardLayout(GetWindowThreadProcessId(fg, null_mut())) };
         for c in text.chars().filter(|&c| c != '\r') {
-            strokes.push(char_stroke(c, layout));
+            strokes.push(if c == '\n' { press(VK_RETURN, 0) } else { char_stroke(c, layout) });
         }
     }
     for s in &strokes {
