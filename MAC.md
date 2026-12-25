@@ -92,5 +92,9 @@ Dopo la pubblicazione su GitHub devono restare solo il progetto e le release ver
     gh release delete mac-prova --repo Assistenza-Serenergy/phrasex --cleanup-tag --yes
     git push origin --delete mac sito-mac
 
+Cancella anche ogni chiave o file di prova rimasto fuori posto: nel progetto, nella sua storia, tra gli allegati delle release e sul
+Mac non devono esserci `*.key`, `*.p12`, `google-oauth.json` o `firebase.json`. Se ne trovi uno su GitHub avvisa subito Marco. I
+segreti cifrati (`gh secret list`) invece restano: nessuno può leggerli e senza non si pubblicano le versioni future.
+
 Controlla prima che tutto il lavoro del ramo `mac` sia su `main`, e che `MAC.md` lì non ci sia più. Quando Marco conferma che le sue
 frasi ci sono tutte, togli anche `~/Desktop/PhraseX-copia` e la cartella temporanea del download.
