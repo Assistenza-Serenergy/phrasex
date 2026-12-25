@@ -66,11 +66,18 @@ Se qualcosa non va, annota ora e passi, e guarda:
 ## 4. Finisci la versione Mac
 Lavora sul ramo `mac`. A ogni push GitHub compila tutto e prova l'app su macOS 15, 26 e 27 (azione «Mac»; risultati e schermate
 negli allegati `try-...`, si scaricano con `gh run download`). Un push nuovo interrompe le prove in corso.
-1. **Problema aperto.** Nelle prove su macOS 15 e 27 la ricerca sopra TextEdit a schermo intero compariva, ma la frase non veniva
-   inserita. La causa non è certa: in quella prova il permesso era appena stato tolto con `tccutil reset` e ridato con l'app
-   aperta, e macOS potrebbe aver tenuto un rifiuto per i tasti inviati (`PostEvent`). `scripts/mac-try.sh` ora prova le due cose
-   separate: guarda l'ultima azione «Mac» e le prove 1 e 5 di qui sopra. Codice: `crates/listener/src/mac.rs`
-   (`permission_missing`, `ask_permission`, `listen`, `post`).
+1. **Problema aperto, su macOS 15 e 27** (azione «Mac» 51840596176, 25 dicembre): se il permesso viene tolto con `tccutil reset`,
+   come fa anche il pulsante «Dai il permesso», e poi ridato con l'app aperta, le abbreviazioni non ripartono (`btw` resta `btw`).
+   Dopo aver riavviato l'app funziona tutto, anche la ricerca a schermo intero: lo schermo intero non c'entra. Spegnere e
+   riaccendere l'interruttore invece funziona. Ipotesi da verificare: macOS ricorda il rifiuto per quel processo; se è così, l'app
+   può riavviarsi da sola quando il permesso torna. Codice: `crates/listener/src/mac.rs` (`permission_missing`,
+   `ask_permission`, `listen`, `post`).
+   Altri controlli falliti in quell'azione, da chiarire:
+   - Tastiera italiana: su 15 e 27 falliscono i controlli con i tasti veri (`hand 0 keys ...` in `scripts/mac-try.sh`), aggiunti in
+     quel giro; su 15 falliscono anche tutti quelli dopo, fino agli appunti. Prima passavano: guarda per primo il controllo nuovo,
+     ma prova `perchè` con una tastiera italiana vera prima di dire che l'app è a posto.
+   - Accesso Google su 27: sullo schermo piccolo il pulsante mostra solo l'icona e la prova non lo trova. Su 15 si apre.
+   - macOS 26: la prova non è mai partita (annullata mentre era in coda), quindi la 0.3.0 lì non è ancora provata.
 2. Appena corretto e ancora da vedere sul Mac: il nome di una frase nuova resta sempre selezionato, anche scrivendo subito.
 3. Correggi quello che esce dalle prove, poi ripeti sul Mac quelle toccate. Ogni commit deve passare test e controllo dei tipi.
 4. Il logo nel Dock da macOS 26 finisce su un riquadro grigio, messo dal sistema. Prima di cambiarlo mostra un'anteprima a Marco.
