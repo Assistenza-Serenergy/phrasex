@@ -1,0 +1,157 @@
+# Builds the Mac installer and tries it on real Macs (GitHub's: free for public repositories).
+# The Windows installer is built on the PC with scripts/build.sh.
+# The secrets come from scripts/mac-secrets.sh. Without them it is only a trial: no Google sign-in, and a certificate
+# made on the spot (scripts/release.py refuses it).
+# Intel Macs where possible: GitHub often has no Apple ones free. The app is the same, universal.
+name: Mac
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, mac]
+    paths-ignore: [docs/**, "*.md"]
+permissions:
+  contents: read
+concurrency:
+  group: mac-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mac-test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - run: rustup update stable --no-self-update
+      - run: mkdir -p app/dist && touch app/dist/index.html # the tests don't open the interface
+      - run: cargo test --workspace
+
+  build:
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      # when nothing of the app changed, the one built before is tried again: 20 minutes less
+      - uses: actions/cache@v6
+        id: before
+        with:
+          path: |
+            out
+            next
+          key: mac-app-${{ secrets.MAC_CERT_P12 != '' }}-${{ hashFiles('app/**', 'crates/**', 'Cargo.*', 'scripts/mac-cert.sh', '.github/workflows/mac.yml') }}
+      - uses: actions/setup-node@v7
+        if: steps.before.outputs.cache-hit != 'true'
+        with:
+          node-version: 24
+      - uses: actions/cache@v6
+        if: steps.before.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mac-build-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+      - run: rustup update stable --no-self-update && rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        if: steps.before.outputs.cache-hit != 'true'
+
+      - name: Google sign-in
+        if: steps.before.outputs.cache-hit != 'true'
+        env:
+          GOOGLE: ${{ secrets.GOOGLE_OAUTH_JSON }}
+          FIREBASE: ${{ secrets.FIREBASE_JSON }}
+        run: |
+          [ -z "$GOOGLE" ] || printf '%s' "$GOOGLE" > app/src-tauri/google-oauth.json
+          [ -z "$FIREBASE" ] || printf '%s' "$FIREBASE" > app/src-tauri/firebase.json
+
+      - name: Signing certificate
+        if: steps.before.outputs.cache-hit != 'true'
+        env:
+          P12: ${{ secrets.MAC_CERT_P12 }}
+        run: |
+          chain="$RUNNER_TEMP/sign.keychain-db"
+          if [ -n "$P12" ]; then
+            printf '%s' "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          else
+            sh scripts/mac-cert.sh "$RUNNER_TEMP/cert.p12"
+            echo "TRIAL=-trial" >> "$GITHUB_ENV"
+          fi
+          security create-keychain -p ci "$chain"
+          security set-keychain-settings "$chain" # never locks by itself
+          security unlock-keychain -p ci "$chain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$chain" -P phrasex -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k ci "$chain" > /dev/null
+          security list-keychains -d user -s "$chain" login.keychain-db
+          rm "$RUNNER_TEMP/cert.p12"
+          echo "APPLE_SIGNING_IDENTITY=Phrase X" >> "$GITHUB_ENV"
+
+      - name: Build
+        if: steps.before.outputs.cache-hit != 'true'
+        working-directory: app
+        run: |
+          npm ci
+          tauri="node node_modules/@tauri-apps/cli/tauri.js"
+          if [ -n "$TRIAL" ]; then # it looks for updates on the Mac it is tried on, signed with a key made here
+            $tauri signer generate --ci -w "$RUNNER_TEMP/update.key" > /dev/null
+            echo "{\"plugins\":{\"updater\":{\"pubkey\":\"$(cat "$RUNNER_TEMP/update.key.pub")\",\"endpoints\":[\"http://127.0.0.1:8123/next.json\"],\"dangerousInsecureTransportProtocol\":true}}}" > "$RUNNER_TEMP/trial.json"
+          fi
+          $tauri build --target universal-apple-darwin ${TRIAL:+--config "$RUNNER_TEMP/trial.json"}
+
+      - name: Collect
+        if: steps.before.outputs.cache-hit != 'true'
+        run: |
+          name="PhraseX_$(node -p "require('./app/src-tauri/tauri.conf.json').version")_universal$TRIAL"
+          mkdir out next image
+          pack() { COPYFILE_DISABLE=1 tar --no-xattrs -czf "$1" -C "$2" "Phrase X.app"; }
+          # for docs/mac.sh and the automatic update; scripts/release.py signs it on the PC, where the key is
+          pack "out/$name.app.tar.gz" target/universal-apple-darwin/release/bundle/macos
+          tar -xzf "out/$name.app.tar.gz" -C image && codesign --verify --strict "image/Phrase X.app"
+          # made here and not by Tauri, which signs it: macOS 27 doesn't open an image signed without a paid account
+          ln -s /Applications image/
+          for _ in 1 2 3; do # hdiutil sometimes finds the folder "busy"
+            hdiutil create -volname "Phrase X" -srcfolder image -format UDZO "out/$name.dmg" && break
+            sleep 5
+          done
+          ls out/*.dmg
+          [ -n "$TRIAL" ] || exit 0
+          # the same app as a later version, to try an update
+          plutil -replace CFBundleShortVersionString -string 99.0.0 "image/Phrase X.app/Contents/Info.plist"
+          codesign --force --options runtime --sign "Phrase X" "image/Phrase X.app"
+          pack next/next.app.tar.gz image
+          node app/node_modules/@tauri-apps/cli/tauri.js signer sign -f "$RUNNER_TEMP/update.key" -p "" --app-version 99.0.0 next/next.app.tar.gz
+          node -p "
+            const app = { url: 'http://127.0.0.1:8123/next.app.tar.gz', signature: fs.readFileSync('next/next.app.tar.gz.sig', 'utf8') };
+            JSON.stringify({ version: '99.0.0', platforms: { 'darwin-aarch64': app, 'darwin-x86_64': app } })" > next/next.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phrasex-mac
+          path: out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: phrasex-mac-next
+          path: next
+          if-no-files-found: ignore # only a trial has it
+
+  try:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26, xcode-27] # the last one is macOS 27; macos-26-intel is too slow for these trials
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: phrasex-mac*
+          merge-multiple: true
+      - run: bash scripts/mac-try.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: try-${{ matrix.os }}
+          path: try

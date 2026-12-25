@@ -2,7 +2,6 @@
 //! hotkey popup, fill-in forms, per-phrase hotkeys, settings.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod clipimg;
 mod cloud;
 
 use phrasex_engine::macros::{self, Action, Context, DateTime, Field, FieldKind};
@@ -15,7 +14,7 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WindowEvent, Wry};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -161,7 +160,7 @@ struct Settings {
     /// Emails that see this user's phrases (read-only) when they sign in to Phrase X.
     #[serde(default)]
     share_with: Vec<String>,
-    /// "system" (follow Windows), "light" or "dark".
+    /// "system" (follow the computer), "light" or "dark".
     #[serde(default)]
     theme: String,
 }
@@ -278,6 +277,8 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
     if let Some(tray) = app.tray_by_id("main") {
         tray.set_menu(Some(menu)).map_err(err)?;
     }
+    #[cfg(target_os = "macos")]
+    menu_bar(app, &lang(store)).map_err(err)?;
 
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
@@ -819,7 +820,9 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     }
     let auto = app.autolaunch();
     let _ = if settings.autostart { auto.enable() } else { auto.disable() };
+    #[cfg(windows)]
     let was_admin = store.setting("run_as_admin").ok().flatten().as_deref() == Some("on");
+    #[cfg(windows)]
     if settings.run_as_admin != was_admin {
         let ok = if settings.run_as_admin { admin::create_task() } else { admin::delete_task() };
         if !ok {
@@ -843,7 +846,8 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
 
 /// "Run as administrator" without a UAC prompt at every start: a Task Scheduler task with the highest
 /// run level starts Phrase X elevated. Creating/deleting it asks UAC once; a normal start (Start menu,
-/// autostart) just runs the task and exits.
+/// autostart) just runs the task and exits. A Mac needs none of this: one permission covers every app.
+#[cfg(windows)]
 mod admin {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
@@ -966,7 +970,7 @@ struct ImportReport {
 }
 
 fn data_dir() -> std::path::PathBuf {
-    std::path::PathBuf::from(std::env::var_os("APPDATA").unwrap_or_default()).join("PhraseX")
+    phrasex_store::data_dir().unwrap_or_default()
 }
 
 fn today() -> String {
@@ -1023,8 +1027,9 @@ fn folder_snapshot(store: &Store, root: i64) -> Res<(ExportFile, String, Option<
 }
 
 /// Writes the whole library, or one folder with its subfolders, to
-/// Documents\PhraseX[-folder]-YYYY-MM-DD.json and shows it in Explorer, ready to send to someone else.
-#[tauri::command]
+/// Documents\PhraseX[-folder]-YYYY-MM-DD.json and shows it in Explorer / Finder, ready to send to someone else.
+/// Off the main thread and without the database: the first time macOS asks the user if it may write there.
+#[tauri::command(async)]
 fn export_data(state: State<AppState>, folder_id: Option<i64>) -> Res<String> {
     let store = state.store.lock().unwrap();
     let (file, label) = match folder_id {
@@ -1041,10 +1046,11 @@ fn export_data(state: State<AppState>, folder_id: Option<i64>) -> Res<String> {
             (snapshot(folders, entries)?, String::new())
         }
     };
-    let docs = std::path::PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()).join("Documents");
+    drop(store);
+    let docs = std::env::home_dir().unwrap_or_default().join("Documents");
     let path = docs.join(format!("PhraseX{label}-{}.json", today()));
     std::fs::write(&path, serde_json::to_string_pretty(&file).map_err(err)?).map_err(err)?;
-    let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", path.display())).spawn();
+    phrasex_listener::reveal(&path);
     Ok(path.display().to_string())
 }
 
@@ -1145,7 +1151,7 @@ fn import_data(app: AppHandle, state: State<AppState>, content: String, file_nam
         Some(file) => import_snapshot(&mut store, &mut report, file, root, false)?,
         None => {
             for (i, cols) in parse_csv(&content).into_iter().enumerate() {
-                if cols.len() < 3 || (i == 0 && cols[2].to_lowercase().starts_with("te")) {
+                if cols.len() < 3 || (i == 0 && ["testo", "text"].contains(&cols[2].trim().to_lowercase().as_str())) {
                     continue; // header or incomplete row
                 }
                 let p = EntryDto {
@@ -1254,7 +1260,7 @@ fn parse_csv(text: &str) -> Vec<Vec<String>> {
     rows
 }
 
-/// Daily database copy in %APPDATA%\PhraseX\backups, keeping the 10 most recent.
+/// Daily database copy in the "backups" folder of the data folder, keeping the 10 most recent.
 fn daily_backup(store: &Store) {
     let dir = data_dir().join("backups");
     if std::fs::create_dir_all(&dir).is_err() {
@@ -1300,7 +1306,7 @@ fn install_autocorrect(app: AppHandle, state: State<AppState>) -> Res<usize> {
 
 #[tauri::command]
 fn open_backups() {
-    let _ = std::process::Command::new("explorer.exe").arg(data_dir().join("backups")).spawn();
+    phrasex_listener::open(&data_dir().join("backups").to_string_lossy());
 }
 
 #[tauri::command]
@@ -1331,11 +1337,7 @@ fn clip_insert(app: AppHandle, state: State<AppState>, id: i64) {
             let _one_at_a_time = DELIVER.lock().unwrap_or_else(|p| p.into_inner());
             phrasex_listener::restore_focus();
             match image {
-                Some(png) => {
-                    if let Some(dib) = clipimg::png_to_dib(&png) {
-                        phrasex_listener::inject_image(&dib);
-                    }
-                }
+                Some(png) => phrasex_listener::inject_image(&png),
                 None => phrasex_listener::inject(0, &text),
             }
         });
@@ -1376,6 +1378,11 @@ fn clip_to_phrase(app: AppHandle, state: State<AppState>, id: i64) -> Res<i64> {
 #[tauri::command]
 fn popup_hide(app: AppHandle, state: State<AppState>) {
     if let Some(w) = app.get_webview_window("popup") {
+        // closed with Esc (not because the user clicked elsewhere): back to their app. Windows does it alone.
+        #[cfg(target_os = "macos")]
+        if w.is_focused().unwrap_or(false) {
+            std::thread::spawn(phrasex_listener::restore_focus);
+        }
         let _ = w.hide();
     }
     state.choice.lock().unwrap().take(); // closing the chooser = cancel
@@ -1429,6 +1436,17 @@ fn choice_pick(app: AppHandle, state: State<AppState>, id: Option<i64>) {
     });
 }
 
+/// macOS hasn't been told yet to let Phrase X type in the other apps (always false on Windows).
+#[tauri::command]
+fn permission_missing() -> bool {
+    phrasex_listener::permission_missing()
+}
+
+#[tauri::command(async)]
+fn ask_permission(app: AppHandle) {
+    phrasex_listener::ask_permission(&app.config().identifier);
+}
+
 /// The main window tells which kind of field has the focus.
 #[tauri::command]
 fn set_no_expand(state: State<AppState>, on: bool) {
@@ -1477,9 +1495,9 @@ impl Context for AppContext<'_> {
         let state = self.app.state::<AppState>();
         *state.form.lock().unwrap() = Some(PendingForm { fields: dto.clone(), reply: tx });
         let w = self.app.get_webview_window("form")?;
+        phrasex_listener::release_keys(); // to write in it
         let _ = w.center();
-        let _ = w.show();
-        let _ = w.set_focus();
+        show_small(&w);
         let _ = self.app.emit_to("form", "form-request", &dto);
         let answer = rx.recv_timeout(Duration::from_secs(900)).ok().flatten();
         state.form.lock().unwrap().take();
@@ -1525,6 +1543,8 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
     let actions = macros::render_actions(body, &AppContext { app });
     phrasex_listener::restore_focus();
     let mut actions = actions?;
+    // from the first erased letter to the last key: what the user types meanwhile comes after the whole phrase
+    let mut hold = Some(phrasex_listener::HoldKeys::start());
     // line breaks at the very end of the phrase press Enter (confirm a login or a form); inside the
     // text they stay line breaks. Not with {cursor}: the caret goes back into the text afterwards.
     let mut enters = 0;
@@ -1576,7 +1596,12 @@ fn deliver(app: &AppHandle, backspaces: usize, body: &str, case: Case) -> Option
                 only_text = false;
                 phrasex_listener::send_key(&k);
             }
-            Action::Wait(ms) => std::thread::sleep(Duration::from_millis(ms)),
+            Action::Wait(ms) => {
+                drop(hold.take()); // it can be long: the keyboard must not look dead
+                phrasex_listener::release_keys();
+                std::thread::sleep(Duration::from_millis(ms));
+                hold = Some(phrasex_listener::HoldKeys::start());
+            }
             Action::Cursor => {
                 only_text = false;
                 after_cursor = Some(0);
@@ -1654,6 +1679,7 @@ fn run_engine(app: AppHandle, keys: mpsc::Receiver<Key>) {
                 offer_choice(&app, Choice { ids: e.ids, backspaces: e.backspaces, case: e.case, suffix: e.suffix });
                 continue;
             }
+            let _hold = phrasex_listener::HoldKeys::start(); // at once: each key that gets past would be erased instead of the abbreviation
             undo = deliver(&app, e.backspaces, &e.text, e.case).map(|n| (n, e.typed.clone()));
             let _ = state.store.lock().unwrap().count_use_typed(&e.typed);
             while keys.try_recv().is_ok() {} // keys typed in a form or during injection are not triggers
@@ -1667,6 +1693,9 @@ fn watch_clipboard(app: AppHandle) {
     let mut seen = phrasex_listener::clipboard_sequence();
     loop {
         std::thread::sleep(Duration::from_millis(400));
+        if phrasex_listener::needs_restart() {
+            app.restart();
+        }
         // scripts/reinstall.cmd asks us to quit: when we run as administrator it can't kill us
         if std::fs::remove_file(data_dir().join("quit-request")).is_ok() {
             app.exit(0);
@@ -1684,7 +1713,7 @@ fn watch_clipboard(app: AppHandle) {
         }
         if let Some(text) = phrasex_listener::copied_text() {
             let _ = state.store.lock().unwrap().add_clip(&text);
-        } else if let Some(png) = phrasex_listener::copied_image().and_then(|dib| clipimg::dib_to_png(&dib)) {
+        } else if let Some(png) = phrasex_listener::copied_image() {
             use sha2::Digest;
             let hash = sha2::Sha256::digest(&png);
             // dedup key in the text column; the control character keeps it apart from any copied text
@@ -1775,11 +1804,62 @@ fn phrase_items(app: &AppHandle, folders: &[Folder], entries: &[Entry], parent: 
 }
 
 fn show_main(app: &AppHandle) {
+    // in the Dock only while the window is open, like the Windows taskbar
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
     }
+}
+
+/// The system's own handle of a window (HWND; on a Mac the NSWindow pointer).
+fn handle_of(w: &tauri::WebviewWindow) -> Option<isize> {
+    #[cfg(windows)]
+    return w.hwnd().ok().map(|h| h.0 as isize);
+    #[cfg(target_os = "macos")]
+    return w.ns_window().ok().map(|p| p as isize);
+}
+
+/// Shows the popup or the form and gives it the keyboard.
+fn show_small(w: &tauri::WebviewWindow) {
+    let _ = w.show();
+    // on a Mac they are panels: showing is enough, and focusing would make Phrase X the active app
+    #[cfg(windows)]
+    let _ = w.set_focus();
+}
+
+/// The menu bar (Windows has none): macOS needs it for Cmd+C / Cmd+V in the fields. In the app's language.
+#[cfg(target_os = "macos")]
+fn menu_bar(app: &AppHandle, lang: &str) -> tauri::Result<()> {
+    static SHOWN: Mutex<String> = Mutex::new(String::new());
+    let mut shown = SHOWN.lock().unwrap();
+    if *shown == lang {
+        return Ok(());
+    }
+    type P = PredefinedMenuItem<Wry>;
+    let tr = |it: &'static str, en: &'static str| Some(if lang == "en" { en } else { it });
+    let line = || P::separator(app);
+    let settings = MenuItem::with_id(app, "settings", tr("Impostazioni…", "Settings…").unwrap(), true, Some("Cmd+,"))?;
+    let menu = Menu::with_items(app, &[
+        &Submenu::with_items(app, "Phrase X", true, &[
+            &settings, &line()?,
+            &P::hide(app, tr("Nascondi Phrase X", "Hide Phrase X"))?, &P::hide_others(app, tr("Nascondi altre", "Hide Others"))?, &line()?,
+            &P::quit(app, tr("Esci da Phrase X", "Quit Phrase X"))?,
+        ])?,
+        &Submenu::with_items(app, tr("Modifica", "Edit").unwrap(), true, &[
+            &P::undo(app, tr("Annulla", "Undo"))?, &P::redo(app, tr("Ripristina", "Redo"))?, &line()?,
+            &P::cut(app, tr("Taglia", "Cut"))?, &P::copy(app, tr("Copia", "Copy"))?, &P::paste(app, tr("Incolla", "Paste"))?,
+            &P::select_all(app, tr("Seleziona tutto", "Select All"))?,
+        ])?,
+        &Submenu::with_items(app, tr("Finestra", "Window").unwrap(), true, &[
+            &P::minimize(app, tr("Contrai", "Minimize"))?, &P::close_window(app, tr("Chiudi", "Close"))?,
+        ])?,
+    ])?;
+    app.set_menu(menu)?;
+    *shown = lang.into();
+    Ok(())
 }
 
 /// Opens the search popup ("phrases" or "clips") next to the mouse, inside the current monitor.
@@ -1793,33 +1873,43 @@ fn reveal_popup(app: &AppHandle, choosing: bool, lw: f64, lh: f64) {
     let Some(w) = app.get_webview_window("popup") else { return };
     let (x, y) = if choosing { phrasex_listener::caret_pos() } else { None }.unwrap_or_else(phrasex_listener::cursor_pos);
     let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
-    let scale = w.scale_factor().unwrap_or(1.0);
-    let size = tauri::PhysicalSize::new((lw * scale) as u32, (lh * scale) as u32);
+    // Windows places windows in physical pixels, a Mac in points
+    let mac = cfg!(target_os = "macos");
+    let scale = if mac { 1.0 } else { w.scale_factor().unwrap_or(1.0) };
+    let (width, height) = ((lw * scale) as i32, (lh * scale) as i32);
     let (mut px, mut py) = if choosing { (x, y + 6) } else { (x - 20, y + 16) };
     for m in w.available_monitors().unwrap_or_default() {
-        let (p, s) = (m.position(), m.size());
-        if x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32 {
-            px = px.clamp(p.x, p.x + s.width as i32 - size.width as i32);
-            py = py.clamp(p.y, p.y + s.height as i32 - size.height as i32 - 48);
+        let unit = if mac { m.scale_factor() } else { 1.0 };
+        let [left, top, wide, high] = [m.position().x as f64, m.position().y as f64, m.size().width as f64, m.size().height as f64].map(|v| (v / unit) as i32);
+        if x >= left && x < left + wide && y >= top && y < top + high {
+            px = px.clamp(left, left + wide - width);
+            py = py.clamp(top, top + high - height - 48);
         }
     }
-    let _ = w.set_position(PhysicalPosition::new(px, py));
-    if let Ok(hwnd) = w.hwnd() {
-        phrasex_listener::no_transitions(hwnd.0 as isize); // no Windows fade-in: there at once
+    let _ = if mac { w.set_position(LogicalPosition::new(px, py)) } else { w.set_position(PhysicalPosition::new(px, py)) };
+    #[cfg(windows)]
+    if let Some(hwnd) = handle_of(&w) {
+        phrasex_listener::no_transitions(hwnd); // no Windows fade-in: there at once
+        if choosing {
+            let _ = w.show();
+            phrasex_listener::force_foreground(hwnd); // the user is typing in another app
+        }
     }
-    let _ = w.show();
-    if let (true, Ok(hwnd)) = (choosing, w.hwnd()) {
-        phrasex_listener::force_foreground(hwnd.0 as isize); // the user is typing in another app
-    }
-    let _ = w.set_focus();
+    show_small(&w);
 }
 
 fn main() {
+    #[cfg(target_os = "macos")]
+    phrasex_listener::prepare();
     let (store, _) = Store::open_default().expect("database");
+    let minimized = std::env::args().any(|a| a == "--minimized");
     // "run as administrator": a normal start hands over to the elevated task and exits. The flag
     // marks the elevated start, so a failed elevation can never loop.
+    #[cfg(windows)]
     let launch = store.setting(admin::LAUNCH_FLAG).ok().flatten().unwrap_or_default();
-    let minimized = std::env::args().any(|a| a == "--minimized") || launch == "min";
+    #[cfg(windows)]
+    let minimized = minimized || launch == "min";
+    #[cfg(windows)]
     if !launch.is_empty() {
         let _ = store.set_setting(admin::LAUNCH_FLAG, "");
     } else if store.setting("run_as_admin").ok().flatten().as_deref() == Some("on") && !phrasex_listener::is_elevated() {
@@ -1831,7 +1921,8 @@ fn main() {
     }
     let engine = Arc::new(Mutex::new(Engine::new(vec![]))); // filled by reload() in setup
 
-    tauri::Builder::default()
+    #[allow(unused_mut)] // only the Mac changes it
+    let mut app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1876,7 +1967,7 @@ fn main() {
             settings, save_settings, running_apps, popup_insert, popup_hide, form_pending, form_submit,
             clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, choice_reveal, export_data, import_data, open_backups, install_autocorrect,
             trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, set_no_expand, set_recording_hotkey,
-            sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_install
+            sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_install, permission_missing, ask_permission
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1918,10 +2009,15 @@ fn main() {
                 reload(&handle, &store)?;
                 daily_backup(&store);
             }
-            if let Some(hwnd) = app.get_webview_window("main").and_then(|w| w.hwnd().ok()) {
-                let hwnd = hwnd.0 as isize;
-                phrasex_listener::set_main_window(hwnd);
-                handle.state::<AppState>().main_window.store(hwnd, Relaxed);
+            if let Some(main) = app.get_webview_window("main").and_then(|w| handle_of(&w)) {
+                phrasex_listener::set_main_window(main);
+                handle.state::<AppState>().main_window.store(main, Relaxed);
+            }
+            #[cfg(target_os = "macos")]
+            for label in ["popup", "form"] {
+                if let Some(w) = app.get_webview_window(label).and_then(|w| handle_of(&w)) {
+                    phrasex_listener::make_panel(w, label == "popup");
+                }
             }
             let keys = phrasex_listener::start()?;
             let watcher = handle.clone();
@@ -1942,6 +2038,11 @@ fn main() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
                 let _ = window.hide();
+                #[cfg(target_os = "macos")]
+                if window.label() == "main" {
+                    let _ = window.app_handle().set_activation_policy(tauri::ActivationPolicy::Accessory);
+                    phrasex_listener::main_closed();
+                }
                 if window.label() == "form" {
                     if let Some(p) = window.state::<AppState>().form.lock().unwrap().take() {
                         let _ = p.reply.send(None);
@@ -1949,12 +2050,24 @@ fn main() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Phrase X");
+        .build(tauri::generate_context!())
+        .expect("error while starting Phrase X");
+    #[cfg(target_os = "macos")]
+    if minimized {
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory); // not in the Dock until the window opens
+    }
+    app.run(|_app, _event| {
+        // opened again from Finder or the Dock while already running
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            show_main(_app);
+        }
+    });
 }
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
     #[test]
     fn task_xml_escapes_and_runs_elevated() {
         let x = super::admin::task_xml(r"C:\A&B\phrasex-app.exe", r"PC\Marco");

@@ -1,0 +1,33 @@
+# Publishes the version on main as a GitHub Release, from any computer:
+#   gh workflow run release.yml -f notes="what is new"      -- only when the user said yes
+# The key that signs the updates comes from the secrets (scripts/mac-secrets.sh).
+name: Release
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: What is new, in a few words
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: app
+      - env:
+          KEY: ${{ secrets.UPDATER_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          mkdir -p ~/.tauri && (umask 077; printf '%s' "$KEY" > ~/.tauri/phrasex-updater.key)
+          [ -s ~/.tauri/phrasex-updater.key ] || { echo "Run scripts/mac-secrets.sh first"; exit 1; }
+          python3 scripts/release.py "$NOTES"

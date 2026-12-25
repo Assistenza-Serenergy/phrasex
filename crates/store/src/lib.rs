@@ -201,6 +201,15 @@ impl Entry {
     }
 }
 
+/// `%APPDATA%\PhraseX`; on a Mac `~/Library/Application Support/PhraseX`.
+pub fn data_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().map(|h| h.join("Library/Application Support"));
+    #[cfg(not(target_os = "macos"))]
+    let base = std::env::var_os("APPDATA").map(std::path::PathBuf::from);
+    base.map(|b| b.join("PhraseX"))
+}
+
 pub struct Store {
     db: Connection,
 }
@@ -210,9 +219,9 @@ impl Store {
         Self::init(Connection::open(path)?)
     }
 
-    /// Opens `%APPDATA%\PhraseX\phrasex.db`, seeding a few examples on first run.
+    /// Opens `phrasex.db` in [`data_dir`], seeding a few examples on first run.
     pub fn open_default() -> std::result::Result<(Self, std::path::PathBuf), Box<dyn std::error::Error>> {
-        let dir = std::path::PathBuf::from(std::env::var_os("APPDATA").ok_or("APPDATA not set")?).join("PhraseX");
+        let dir = data_dir().ok_or("user data folder not found")?;
         std::fs::create_dir_all(&dir)?;
         let path = dir.join("phrasex.db");
         let store = Self::open(&path)?;

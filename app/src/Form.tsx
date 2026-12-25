@@ -75,7 +75,7 @@ export function FormWindow() {
       }}
       onKeyDown={(e) => {
         if (e.key === "Escape") cancel();
-        if (e.key === "Enter" && e.ctrlKey) submit();
+        if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) submit();
       }}
     >
       <h1>{t("formTitle")}</h1>

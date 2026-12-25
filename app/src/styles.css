@@ -1,3 +1,8 @@
+/* Carlito = Calibri's free twin (same widths), for computers without Calibri: Macs */
+@import "@fontsource/carlito/latin-400.css";
+@import "@fontsource/carlito/latin-400-italic.css";
+@import "@fontsource/carlito/latin-700.css";
+
 /* X Holding brand: pure black + white (as in the company logo), neutral greys, serif headings. */
 :root {
   --bg: #f4f4f4;
@@ -15,6 +20,7 @@
   --folder: #e0a800; /* yellow folders, like Windows */
   --phrase-color: #1f8ae0; /* light-blue text lines on the phrase page */
   --input-border: #8f8f8f; /* field edges need 3:1 */
+  --box: #ffffff; --box-border: #767676; --box-on: #0075ff; --box-off: #cfcfcf; --clear: #3e64ab; --track: #fcfcfc; --thumb: #8b8b8b; --thumb-on: #636363; /* Windows' own colours, for the Mac */
   --font: Calibri, Carlito, "Segoe UI", system-ui, sans-serif;
   --serif: var(--font);
   color-scheme: light;
@@ -40,6 +46,7 @@
     --folder: #f5c542;
     --phrase-color: #3aa0f2;
     --input-border: #6a6a6a;
+    --box: #3b3b3b; --box-border: #858585; --box-on: #99c8ff; --box-off: #757575; --clear: #ffffff; --track: #2c2c2c; --thumb: #9f9f9f; --thumb-on: #d1d1d1;
     color-scheme: dark;
   }
 }
@@ -59,6 +66,7 @@
   --folder: #f5c542;
   --phrase-color: #3aa0f2;
   --input-border: #6a6a6a;
+  --box: #3b3b3b; --box-border: #858585; --box-on: #99c8ff; --box-off: #757575; --clear: #ffffff; --track: #2c2c2c; --thumb: #9f9f9f; --thumb-on: #d1d1d1;
   color-scheme: dark;
 }
 
@@ -266,6 +274,8 @@ button.danger-fill { background: var(--danger); border-color: var(--danger); col
 .toast.error { color: var(--danger); border-color: var(--danger); }
 .toast button.link { border: 0; background: none; padding: 0 0 0 10px; color: var(--accent); font: inherit; font-weight: 600; text-decoration: underline; cursor: pointer; }
 button.paused-badge { color: var(--danger); border-color: var(--danger); }
+.permission { flex: none; margin: 0; display: flex; align-items: center; gap: 16px; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.permission button { flex: none; margin-left: auto; }
 
 /* ---------- settings: side tabs, one section at a time ---------- */
 .settings-layout { display: flex; gap: 16px; align-items: flex-start; max-width: 1100px; }
@@ -314,3 +324,48 @@ button.paused-badge { color: var(--danger); border-color: var(--danger); }
 .field-note { margin: -8px 0 0; font-size: 12px; }
 .dot { width: 12px; height: 12px; border-radius: 50%; box-shadow: 0 0 0 1px var(--input-border); }
 .row.top { align-items: flex-start; }
+
+/* ---------- macOS: WebKit draws its own menus, tick boxes and scrollbars; here they look as on Windows ---------- */
+:where([data-os="mac"]) :where(button, input, select, textarea) { margin: 0; caret-color: var(--text); } /* weaker than every rule above */
+[data-os="mac"] body { -webkit-font-smoothing: antialiased; }
+[data-os="mac"] :is(input, textarea):disabled { -webkit-text-fill-color: var(--text); }
+[data-os="mac"] select:disabled { opacity: .7; }
+[data-os="mac"] ::placeholder { color: #757575; -webkit-text-fill-color: #757575; opacity: 1; }
+[data-os="mac"] select {
+  appearance: none; padding: 5px 24px 5px 12px;
+  background:
+    linear-gradient(45deg, transparent 40%, currentColor 44% 56%, transparent 60%) right 7px center / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 40%, currentColor 44% 56%, transparent 60%) right 3px center / 5px 5px no-repeat,
+    var(--input);
+}
+[data-os="mac"] .macros select { padding: 3px 24px 3px 12px; }
+[data-os="mac"] input[type="checkbox"] {
+  appearance: none; flex: none; display: grid; place-content: center; width: 13px; height: 13px; margin: 3px 3px 3px 4px; padding: 0;
+  border: 1px solid var(--box-border); border-radius: 2.5px; background: var(--box);
+}
+[data-os="mac"] input[type="checkbox"]:checked { background: var(--box-on); border-color: var(--box-on); }
+[data-os="mac"] input[type="checkbox"]:disabled { --box-on: var(--box-off); --box-border: var(--box-off); }
+[data-os="mac"] input[type="checkbox"]:checked::before {
+  content: ""; width: 9px; height: 9px; background: var(--box); clip-path: polygon(12% 46%, 0 60%, 36% 94%, 100% 22%, 87% 9%, 35% 68%);
+}
+[data-os="mac"] input[type="search"] { appearance: textfield; }
+[data-os="mac"] input[type="search"]::-webkit-search-decoration { display: none; }
+[data-os="mac"] input[type="search"]::-webkit-search-cancel-button {
+  appearance: none; width: 14px; height: 14px; margin: auto 1px auto 0; opacity: 0; background: var(--clear);
+  clip-path: polygon(50% 39%, 73% 15%, 85% 27%, 61% 50%, 85% 73%, 73% 85%, 50% 61%, 27% 85%, 15% 73%, 39% 50%, 15% 27%, 27% 15%);
+}
+[data-os="mac"] input[type="search"]:is(:focus, :hover)::-webkit-search-cancel-button { opacity: 1; }
+[data-os="mac"] input[type="date"] { /* the icon is white, the blend turns it black on a light field */
+  height: 33.6px; background-blend-mode: difference;
+  background: var(--input) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='%23fff'%3E%3Cpath d='M20 3h-1V1h-2v2H7V1H5v2H4c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 18H4V8h16v13z'/%3E%3C/svg%3E") right 10px center / 13.3px no-repeat;
+}
+[data-os="mac"] ::-webkit-scrollbar { width: 15px; height: 15px; background: var(--track); }
+[data-os="mac"] ::-webkit-scrollbar-corner { background: var(--track); }
+[data-os="mac"] ::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 7.5px; background: var(--thumb) content-box; }
+[data-os="mac"] ::-webkit-scrollbar-thumb:hover { background-color: var(--thumb-on); }
+[data-os="mac"] ::-webkit-scrollbar-button:vertical { height: 15px; }
+[data-os="mac"] ::-webkit-scrollbar-button:horizontal { width: 15px; }
+[data-os="mac"] ::-webkit-scrollbar-button:vertical:start:decrement { display: block; background: conic-gradient(from 148deg at top, var(--thumb) 64deg, transparent 0) center 4.5px / 9px 7px no-repeat; }
+[data-os="mac"] ::-webkit-scrollbar-button:vertical:end:increment { display: block; background: conic-gradient(from -32deg at bottom, var(--thumb) 64deg, transparent 0) center 3.5px / 9px 7px no-repeat; }
+[data-os="mac"] ::-webkit-scrollbar-button:horizontal:start:decrement { display: block; background: conic-gradient(from 58deg at left, var(--thumb) 64deg, transparent 0) 4.5px center / 7px 9px no-repeat; }
+[data-os="mac"] ::-webkit-scrollbar-button:horizontal:end:increment { display: block; background: conic-gradient(from 238deg at right, var(--thumb) 64deg, transparent 0) 3.5px center / 7px 9px no-repeat; }

@@ -1,5 +1,5 @@
 //! "Accedi con Google": OAuth for desktop apps (loopback redirect + PKCE), refresh token in the
-//! Windows Credential Manager, library as one JSON file in the hidden Drive appDataFolder.
+//! Windows Credential Manager (Keychain on a Mac), library as one JSON file in the hidden Drive appDataFolder.
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64, Engine as _};
 use phrasex_store::sync::{merge, Library, Share};
@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// From app/src-tauri/google-oauth.json via build.rs (see GOOGLE-SETUP.md).
@@ -46,8 +46,26 @@ fn credential() -> Res<keyring::Entry> {
     keyring::Entry::new("Phrase X", "google-refresh-token").map_err(err)
 }
 
+/// The refresh token once read: `Some(None)` = there is none, or the user refused it.
+static REFRESH: Mutex<Option<Option<String>>> = Mutex::new(None);
+
+/// Read only once: to a Mac's Keychain every new version of Phrase X is another app, and each reading asks for the user's
+/// password. Writing it back makes the entry this version's own, so the question comes once, even without "Always allow".
+fn refresh_token() -> Option<String> {
+    let mut kept = REFRESH.lock().unwrap(); // held during the question: who comes meanwhile waits, and doesn't ask another
+    kept.get_or_insert_with(|| {
+        let entry = credential().ok()?;
+        let token = entry.get_password().ok().filter(|t| !t.is_empty())?;
+        if cfg!(target_os = "macos") {
+            let _ = entry.set_password(&token);
+        }
+        Some(token)
+    })
+    .clone()
+}
+
 fn agent() -> Res<ureq::Agent> {
-    let tls = native_tls::TlsConnector::new().map_err(err)?; // Windows' own TLS (schannel)
+    let tls = native_tls::TlsConnector::new().map_err(err)?; // the system's own TLS
     Ok(ureq::AgentBuilder::new().tls_connector(Arc::new(tls)).timeout(Duration::from_secs(30)).build())
 }
 
@@ -144,7 +162,9 @@ pub fn login(open_browser: impl Fn(&str)) -> Res<(String, String)> {
         let _ = agent()?.post("https://oauth2.googleapis.com/revoke").send_form(&[("token", tok.access_token.as_str())]);
         return Err(SCOPE_MISSING.into());
     }
-    credential()?.set_password(&tok.refresh_token.ok_or("google_no_refresh_token")?).map_err(err)?;
+    let refresh = tok.refresh_token.ok_or("google_no_refresh_token")?;
+    credential()?.set_password(&refresh).map_err(err)?;
+    *REFRESH.lock().unwrap() = Some(Some(refresh));
     let id = tok.id_token.unwrap_or_default();
     Ok((email_from_id_token(&id).unwrap_or_default(), claim(&id, "name").unwrap_or_default()))
 }
@@ -222,10 +242,14 @@ fn reply(stream: &mut TcpStream, status: &str, body: &str) {
 /// Forgets the account on this PC (revokes the token at Google, best effort). The cloud copy stays.
 pub fn logout() {
     if let Ok(c) = credential() {
-        if let (Ok(token), Ok(a)) = (c.get_password(), agent()) {
+        if let (Some(token), Ok(a)) = (refresh_token(), agent()) {
             let _ = a.post("https://oauth2.googleapis.com/revoke").send_form(&[("token", token.as_str())]);
         }
-        let _ = c.delete_credential();
+        let gone = matches!(c.delete_credential(), Ok(()) | Err(keyring::Error::NoEntry));
+        if cfg!(target_os = "macos") && !gone {
+            let _ = c.set_password(""); // only the version that made the entry can delete it, but any can empty it
+        }
+        *REFRESH.lock().unwrap() = None;
     }
 }
 
@@ -236,7 +260,7 @@ fn access_token(a: &ureq::Agent) -> Res<String> {
 /// Fresh tokens from the stored refresh token (the id_token says who the user is).
 fn tokens(a: &ureq::Agent) -> Res<Token> {
     let (id, secret) = client()?;
-    let refresh = credential()?.get_password().map_err(|_| "google_signed_out".to_string())?;
+    let refresh = refresh_token().ok_or("google_signed_out")?;
     let form = [("client_id", id), ("client_secret", secret), ("refresh_token", refresh.as_str()), ("grant_type", "refresh_token")];
     match a.post(TOKEN_URL).send_form(&form) {
         Ok(r) => {

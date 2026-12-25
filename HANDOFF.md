@@ -1,8 +1,10 @@
-# Phrase X — handoff (2026-11-15)
+# Phrase X — handoff (2026-12-25)
 
 Open-source text expander (clean-room alternative to PhraseExpress) for X Holding. MIT, no limits, IT/EN UI.
 Public repo https://github.com/Assistenza-Serenergy/phrasex (gh logged in as Assistenza-Serenergy), branch main,
-GitHub Pages from /docs (website + privacy). Current version 0.2.0, published as a GitHub Release.
+GitHub Pages from /docs (website + privacy). Current version 0.3.0, published as a GitHub Release (Windows and Mac).
+Same code for Windows and macOS, all on `main`. The user works on it from two main computers, this Windows PC and a
+Mac, and each must be able to do everything, the other system's version included (see "Two computers").
 
 ## User rules
 - Italian, short answers (≤10 lines), first line = concrete action, plain words, no AI slop in UI texts.
@@ -17,28 +19,44 @@ GitHub Pages from /docs (website + privacy). Current version 0.2.0, published as
 ## Build, install, release (Git Bash)
 - PATH="$HOME/.cargo/bin:/c/Program Files/nodejs:/c/Windows/System32:/c/Windows:$PATH" (Git's link.exe shadows MSVC).
 - Tests `cargo test --workspace`; typecheck `node node_modules/typescript/bin/tsc --noEmit` in app/.
-- Build ONLY with `sh scripts/build.sh`: sets the updater signing key (`%USERPROFILE%/.tauri/phrasex-updater.key`,
+- On the Windows PC build ONLY with `sh scripts/build.sh`: sets the updater signing key (`%USERPROFILE%/.tauri/phrasex-updater.key`,
   no password, outside the repo; the user must keep a backup) and writes the NSIS installer + .sig.
 - Reinstall the user's copy (%LOCALAPPDATA%\Phrase X): `explorer.exe 'C:\Users\Marco\Desktop\PhraseX\scripts\reinstall.vbs'`
   (absolute path; a relative one does nothing). reinstall.cmd asks the app to quit (`%APPDATA%\PhraseX\quit-request`,
   polled in watch_clipboard: taskkill can't stop an elevated app), runs the newest *-setup.exe /S, restarts it,
   writes scripts/reinstall.log. Processes started by Claude are MSIX-sandboxed: real AppData/registry only via explorer.exe.
-- Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, build, ask the user, then
-  `python scripts/release.py "notes"` (uploads PhraseX_<v>_x64-setup.exe + latest.json). The app checks
+- Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, push, wait for the "Mac" and
+  "Windows" actions of that commit, merge on main, ask the user, then `gh workflow run release.yml -f notes="..."` from either computer: it
+  runs `scripts/release.py` on GitHub (takes both installers from the actions, signs the updates, uploads them with latest.json). The app checks
   `releases/latest/download/latest.json` at start and shows "Aggiorna".
 - After icon changes: `touch app/src-tauri/build.rs app/src-tauri/src/main.rs`. Logo: `app/make-icons.py`
   (user's choice "B": glossy black bubble with the X Holding X from app/x-mark.png); `python scripts/icon-preview.py`
   before changing it. Installer art: `scripts/make-installer-art.py` (approved).
 - Website screenshots: `.claude/launch.json` "shots" = the UI with a fake backend (app/vite.shots.config.ts,
-  app/shots/*); headless Chrome `--screenshot` (popup through shots/frame.html: headless has a minimum width).
+  app/shots/*; `?mac` = as on a Mac without the permission); headless Chrome `--screenshot` (popup through
+  shots/frame.html: headless has a minimum width).
 - Python edit scripts: heredocs in Git Bash mangle backslashes; write the script with the Write tool instead.
 - Local only, gitignored: google-oauth.json, firebase.json. Installers for other people: only the GitHub Releases.
+
+## Two computers
+- Always `git pull` before starting and commit + push when done: the other computer has only what is on GitHub.
+- GitHub builds both installers at every push (`.github/workflows/mac.yml`, `windows.yml`; artifacts `phrasex-mac`,
+  `phrasex-windows`) and runs the tests on both systems, so the Mac can change, build and release the Windows version too.
+- No key has to be copied: the Google files, the certificate and the updater key are Actions secrets, and builds and releases are
+  made there. The originals stay on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
+- Setting up the Mac: Xcode command line tools, Rust (rustup), Node 24, `gh auth login -s workflow` (the user signs in; without
+  that scope a push that touches the actions is refused), clone, `npm ci` in app/. Tests and typecheck as above, with the Mac's PATH.
+- To try the app on the Mac take it from the "Mac" action (`gh run download <run> --name phrasex-mac`): it has the real signature,
+  so the permission stays, and the Google sign-in. One built locally has neither.
+- `win.rs` isn't compiled on a Mac, nor `mac.rs` on Windows: what they say is known only after the actions.
+- Never run `scripts/mac-try.sh` on the user's Mac: it writes in the permissions database and fills the app with its own phrases.
 
 ## Code map
 - `crates/engine` — typing buffer, triggers (case adapt, undo data; `reload` in main.rs forces every phrase to
   immediate, the user's wish, so the word-end mode is unused by the app), writing assistance
   (double caps; `capital_next` for sentence capitals), macros (`macros.rs`).
-- `crates/listener` — Windows LL keyboard/mouse hooks, focus tracking, injector, clipboard. Own keystrokes tagged
+- `crates/listener` — one file per system with the same functions, `win.rs` and `mac.rs` (see "macOS"); `clipimg.rs`
+  (DIB <-> PNG, Windows). Windows: LL keyboard/mouse hooks, focus tracking, injector, clipboard. Own keystrokes tagged
   `OWN_INPUT_TAG`; real layout keys via VkKeyScanEx + hardware scan codes (WinUI apps need them); text > 2 chars pasted
   via the clipboard and restored. Sentence capital: the hook swallows the lowercase key and types the capital
   (`CAPITAL_NEXT`, set by run_engine) — erasing and retyping raced with fast typing.
@@ -46,7 +64,7 @@ GitHub Pages from /docs (website + privacy). Current version 0.2.0, published as
   hotkey, V8 shared rows, V9 manual order, V10 folder colour, V11 clipboard images, V12 drops tags, V13 phrase colour.
   `sync.rs`: sync document (`Library` incl. `settings`), `merge` (newest per uid; tombstones), `apply_sync`, `set_shared`.
 - `app/src-tauri/src` — `main.rs` (commands, tray, global shortcuts, windows, sync loop, sharing round, import/export,
-  trash, updater), `cloud.rs` (Google OAuth + Drive + Firebase sharing), `clipimg.rs` (DIB <-> PNG).
+  trash, updater, Mac menu bar), `cloud.rs` (Google OAuth + Drive + Firebase sharing).
 - `app/src` — `App.tsx` (toolbar, tree, editors, trash, shortcuts, autosave), `Settings.tsx` (side tabs),
   `Popup.tsx` (search / clipboard / chooser), `Form.tsx`, `icons.tsx`, `theme.ts`, `locales/*.json`, `styles.css`.
 
@@ -67,6 +85,61 @@ GitHub Pages from /docs (website + privacy). Current version 0.2.0, published as
 - Clipboard history: text and images (PNG, max 20 images of 200 items); password-manager content skipped.
 - Theme: system / light / dark (`data-theme` on <html> + window setTheme).
 
+## macOS
+- User's wishes: free (no Apple Developer account), and it must look and work exactly as on Windows.
+- Type check from Windows: `cargo check --workspace --tests --target aarch64-apple-darwin` with
+  CC/AR/SDKROOT pointing to stand-ins (C code is not compiled by a check). The rest runs on GitHub's Macs:
+  `.github/workflows/mac.yml` ("Mac", at every push on main that touches more than docs) runs the tests, builds the
+  universal app (macOS 13.3+, Intel and Apple; the user doesn't need older ones) and tries it on macOS 15 and 26 (Intel) and
+  27 (Apple) with `scripts/mac-try.sh`: installs it, types in TextEdit, Terminal and password fields, uses the windows with
+  the mouse (`scripts/mac-hand.swift`), updates it, takes the permission away; compares the text and takes pictures.
+  Artifacts: `phrasex-mac` (image + update archive), `try-<mac>` (results.txt, pictures, log). The app is kept in the cache:
+  a push that changes only the tests doesn't build it again. A new push stops the run before it.
+- Until `scripts/mac-secrets.sh` is run the build is a trial (`...-trial` in the names, refused by release.py): certificate
+  and update key made on the spot, no Google sign-in, updates looked for on the Mac itself (so "Aggiorna" can be tried).
+- Signature: free self-signed certificate `%USERPROFILE%\.tauri\phrasex-mac.p12` (the user must keep a backup). It is always the
+  same one, so the permission survives the updates; with an ad-hoc signature macOS would ask again each time.
+  `scripts/mac-secrets.sh` makes it and uploads it to the Actions secrets with the Google files: only the user runs it.
+  The updates are signed by the "Release" action: the updater key is among the Actions secrets (user's choice, no USB sticks), so
+  whoever can write to the repository can publish an update. Keep the account safe and add no collaborators lightly.
+- Install: `curl -fsSL https://assistenza-serenergy.github.io/phrasex/mac.sh | bash` (`docs/mac.sh`: online once it is on
+  main, works from the first release with a Mac version). The app isn't notarized (99 $/year), so macOS stops one downloaded
+  with the browser at its first start ("Open Anyway"); what curl downloads isn't marked and opens at once. Terminal may ask
+  to confirm the paste. The .dmg is the second way, unsigned because macOS 27 refuses an image signed without a paid account.
+- Permission, one for everything (Privacy & Security): "Accessibility" up to macOS 26, "Device Control and Data Access" in
+  27.0-27.2, "System & App Protection Override" from 27.3 (Dec 14, 2026): there macOS shows no request, the user adds
+  Phrase X with + and must choose to override the protections. With "Choose Apps" macOS says the permission is there but no
+  key arrives: `permission_missing` tells the two apart. Without it a bar under the toolbar says what to do ("Dai il
+  permesso" opens the right page). On 27.3 the menu bar shows a mark while Phrase X runs; the live activity can be turned
+  off there, with the i next to its name. GitHub's Macs stop at 27.0.1: the 27.3 steps come from Apple's guide
+  (support.apple.com/149699) and other apps, not tried here.
+- `mac.rs`: event tap, own keys tagged as on Windows, terminals typed. Popup and form are non-activating panels
+  (`make_panel`), so the user's app stays the active one. In the Dock only while the main window is open.
+- Learnt on GitHub's Macs: when another program sends a key, the text inside the event has the Shift and Option of the key
+  before, and the layout that was there when that program started; so `text_of` works it out from the layout's table (`LAYOUT`,
+  read on the main thread: an app that asks for the layout, or for the characters of an NSEvent, on another thread is closed by
+  macOS, while the same code in a program without windows works). Real keys always have the right text. Our Cmd+V presses and
+  releases Cmd for real, or macOS thinks it is still held and the next phrase waits 1 s. The clipboard is given back only after
+  the app in front has read it (`Paste`, a data provider): slow apps pasted the old content. A tap left without the permission
+  blocks the whole keyboard, so `listen` checks every second (it takes half a millisecond); after `tccutil reset` the usual
+  check goes on saying yes, so `permission_missing` also tries a tap for no event (one for the keys loses letters). codesign
+  takes our certificate without trusting it first.
+- The user's keys wait from the first erased letter to the end of the phrase (`HoldKeys` in `deliver`): the letter typed right after an abbreviation
+  reached the app before the abbreviation was erased. When the permission is deleted while the app runs, that process never sees it
+  given back: `needs_restart` makes the app start again. Tried by hand on macOS 27.2 with the Italian keyboard.
+- Keychain: our certificate isn't Apple's, so every build is another app to it (partition list = cdhash) and each reading asks for the
+  Mac's password. `refresh_token` reads once and writes back, which makes the entry that build's own: one question per update.
+- GitHub's Macs are not like real ones: with less than 4 processors macOS 27 (up to 27.2) draws every web page empty, Safari's
+  too (WebKit bug 323881; the trial sets `WebKit2GPUProcessForDOMRendering`); macOS 26 there takes minutes for the first window
+  of each app; the screen of the one with macOS 27 is small, so the buttons of the toolbar show only their icon.
+- Look: `data-os="mac"` rules at the end of styles.css redraw what WebKit draws its own way; Carlito stands in for Calibri.
+  Shortcuts inside the window use Cmd, the global ones keep Ctrl; Backspace also deletes. No "run as administrator".
+- Password fields: macOS hides the keys there from every program, so abbreviations can't work (never work around it: it would
+  mean reading passwords). Phrases go in with their shortcut, from the search, from the tray, or with a login phrase started
+  in the user name (user <Tab> password). The tooltip of the abbreviation field says so.
+- Limits: open drop-down lists are the Mac's own; a future macOS may ask for permission to read the clipboard (27.2 doesn't).
+  From macOS 26 the system puts a logo that isn't a square with round corners on a grey one, in the Dock and in Finder.
+
 ## Cloud sync, sharing
 - "Accedi con Google": OAuth loopback + PKCE (openid email profile drive.appdata), refresh token in Credential
   Manager, Drive file `phrasex-library.json` in appDataFolder. Sync at start, ≤1 min after a change, every 5 min.
@@ -84,4 +157,4 @@ GitHub Pages from /docs (website + privacy). Current version 0.2.0, published as
 
 ## Not now / no
 PhraseExpress import (the user will move phrases by hand), rich text, encryption, network-folder library,
-uiAccess build, macOS/Linux.
+uiAccess build, Linux.

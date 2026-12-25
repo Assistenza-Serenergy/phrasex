@@ -1,5 +1,6 @@
 // Screenshot mode only (vite.shots.config.ts): a fake backend with sample phrases, never shipped.
 const q = new URLSearchParams(location.search);
+if (q.has("mac")) Object.defineProperty(navigator, "userAgent", { value: "Macintosh" }); // &mac = as on a Mac without the permission
 const F = (id: number, parentId: number | null, name: string, color = "", hotkey = "") => ({ id, parentId, name, hotkey, color, shared: false });
 const E = (id: number, folderId: number | null, name: string, trigger: string, body: string, uses = 0) => ({
   id, folderId, name, trigger, body, immediate: true, caseSensitive: false, enabled: true, hotkey: "", color: id === 15 || id === 16 ? "folder" : "", uses, shared: false,
@@ -29,7 +30,13 @@ const answers: Record<string, unknown> = {
     { id: 1, text: "ordine n. 2026/418 spedito oggi", image: "" },
     { id: 2, text: "IT60 X054 2811 1010 0000 0123 456", image: "" },
   ],
-  running_apps: ["outlook.exe", "chrome.exe"], update_available: null, form_pending: null,
+  running_apps: ["outlook.exe", "chrome.exe"], update_available: null,
+  form_pending: q.get("w") !== "form" ? null : [
+    { label: "Nome", kind: "text", options: [], checkText: "" }, { label: "Note", kind: "multiline", options: [], checkText: "" },
+    { label: "Taglia", kind: "choice", options: ["S", "M", "L"], checkText: "" }, { label: "Data", kind: "date", options: [], checkText: "" },
+    { label: "Urgente", kind: "check", options: [], checkText: "sì" },
+  ],
+  permission_missing: q.has("mac"),
   choice_pending: q.get("w") === "choose" ? [13, 14] : null,
 };
 export async function invoke<T>(cmd: string): Promise<T> {

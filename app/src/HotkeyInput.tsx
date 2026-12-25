@@ -1,5 +1,6 @@
 import type { KeyboardEvent } from "react";
 import { api } from "./api";
+import { isMac } from "./i18n";
 
 const MODIFIER_CODES = new Set(["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"]);
 
@@ -27,7 +28,7 @@ export function HotkeyInput({ value, onChange, placeholder, id }: { value: strin
       className="hotkey"
       readOnly
       data-noexpand
-      value={value}
+      value={isMac ? value.replace("Super", "Cmd") : value}
       // global shortcuts would swallow the combination: switch them off while recording
       onFocus={() => void api.setRecordingHotkey(true).catch(() => {})}
       onBlur={() => void api.setRecordingHotkey(false).catch(() => {})}

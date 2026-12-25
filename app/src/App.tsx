@@ -1,7 +1,7 @@
-import { useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type DragEvent, type HTMLAttributes, type MouseEvent, type RefObject, type SetStateAction } from "react";
+import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type Dispatch, type DragEvent, type HTMLAttributes, type MouseEvent, type RefObject, type SetStateAction } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Entry, type Folder, type Library, type Settings, type SyncStatus, type TrashItem } from "./api";
-import { errText, resolveLang, translator, type Key, type T } from "./i18n";
+import { errText, resolveLang, translator, type Key, type T, isMac, local } from "./i18n";
 import { HotkeyInput } from "./HotkeyInput";
 import { exportLibrary, importPicked, IMPORT_ACCEPT, SettingsView } from "./Settings";
 import logo from "../src-tauri/icons/icon.png";
@@ -71,6 +71,9 @@ export default function App() {
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const [msg, setMsg] = useState<{ text: string; error: boolean; title?: string; undo?: number[] } | null>(null); // undo = trash ids to restore
   const nameRef = useRef<HTMLInputElement>(null);
+  // Selects the name once the new item is on the page: any earlier, and its value arrives after and drops the selection.
+  const [naming, setNaming] = useState(0);
+  useLayoutEffect(() => void (naming && nameRef.current?.select()), [naming]);
   const fileRef = useRef<HTMLInputElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const [menu, setMenu] = useState<Menu | null>(null);
@@ -117,6 +120,20 @@ export default function App() {
     setLib(l);
     return l;
   }
+
+  // macOS lets Phrase X type in the other apps only after the user allows it: checked until then, and on coming back here
+  const [noPermission, setNoPermission] = useState(false);
+  useEffect(() => {
+    if (!isMac) return;
+    const check = () => void api.permissionMissing().then(setNoPermission).catch(() => {});
+    check();
+    window.addEventListener("focus", check);
+    const timer = noPermission ? setInterval(check, 1000) : undefined;
+    return () => {
+      window.removeEventListener("focus", check);
+      clearInterval(timer);
+    };
+  }, [noPermission]);
 
   useEffect(() => {
     // Phrases expand in this window too, except in fields marked data-noexpand (abbreviation, shortcut, search).
@@ -350,7 +367,7 @@ export default function App() {
       expand(folderId);
       applySelection({ kind: "entry", id }, await refresh());
       setView("library");
-      requestAnimationFrame(() => nameRef.current?.select());
+      setNaming((n) => n + 1);
     } catch (e) {
       fail(e);
     }
@@ -363,7 +380,7 @@ export default function App() {
       expand(parentId);
       applySelection({ kind: "folder", id }, await refresh());
       setView("library");
-      requestAnimationFrame(() => nameRef.current?.select());
+      setNaming((n) => n + 1);
     } catch (e) {
       fail(e);
     }
@@ -447,6 +464,10 @@ export default function App() {
   // App shortcuts. On window: after a box selection the focus is on no row, so the app's own onKeyDown wouldn't see them.
   const onKey = useRef((_: KeyboardEvent) => {});
   onKey.current = (e) => {
+    if (e.key === "Escape") {
+      setMulti([]);
+      setTrashMulti([]);
+    }
     if (e.defaultPrevented) return; // e.g. a shortcut field recording Ctrl+Shift+N
     const el = e.target as HTMLElement | null;
     const ctrl = e.ctrlKey || e.metaKey;
@@ -460,7 +481,8 @@ export default function App() {
     if (el?.closest?.("input, textarea, select, [contenteditable=true]")) return; // text fields keep their own Ctrl+Z
     if (ctrl && k === "z" && !e.shiftKey && view === "library") return run(() => undo());
     if (view !== "library" || trashSel !== null) return;
-    if (e.key === "Delete") return run(() => remove(multi.length ? null : sel));
+    // the Mac key that says "delete" is Backspace
+    if (e.key === "Delete" || (isMac && e.key === "Backspace")) return run(() => remove(multi.length ? null : sel));
     if (e.key === "F2" && sel && !isShared(sel)) return run(() => rename(sel));
     if (ctrl && k === "c" && (multi.length || sel)) {
       copied.current = topLevel(multi.length ? multi : [sel!]);
@@ -478,7 +500,7 @@ export default function App() {
 
   async function rename(target: NonNullable<Sel>) {
     await select(target);
-    requestAnimationFrame(() => nameRef.current?.select());
+    setNaming((n) => n + 1);
   }
 
   /** Copy of a phrase without abbreviation and shortcut (both must be unique). */
@@ -490,7 +512,7 @@ export default function App() {
       const copy = await api.saveEntry({ ...e, id: 0, name: `${e.name} ${t("copySuffix")}`.trim(), trigger: "", hotkey: "", uses: 0 });
       applySelection({ kind: "entry", id: copy }, await refresh());
       setView("library");
-      requestAnimationFrame(() => nameRef.current?.select());
+      setNaming((n) => n + 1);
     } catch (err) {
       fail(err);
     }
@@ -787,21 +809,13 @@ export default function App() {
   const groupTarget = moveTarget === "" ? null : Number(moveTarget);
 
   return (
-    <div
-      className="app"
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          setMulti([]);
-          setTrashMulti([]);
-        }
-      }}
-    >
+    <div className="app">
       <header className="toolbar">
         <div className="brand">
           <img src={logo} alt="" width={23} height={23} />
           <span>Phrase X</span>
         </div>
-        <button className="accent" title={`${t("newEntry")} (Ctrl+N)`} onClick={() => newEntry()}>{PhraseIcon}<span>{t("newEntry")}</span></button>
+        <button className="accent" title={`${t("newEntry")} (${local("Ctrl+N")})`} onClick={() => newEntry()}>{PhraseIcon}<span>{t("newEntry")}</span></button>
         <button title={`${t("newFolder")} (${t("kbdNewFolder")})`} onClick={() => newFolder()}>{FolderIcon}<span>{t("newFolder")}</span></button>
         <button onClick={() => remove()} disabled={!sel && !multi.length} title={t("delete")}>{TrashIcon}<span>{t("delete")}</span></button>
         <button onClick={() => fileRef.current?.click()} title={t("importTitle")}>{ImportIcon}<span>{t("importShort")}</span></button>
@@ -815,7 +829,7 @@ export default function App() {
           value={query}
           placeholder={t("search")}
           aria-label={t("search")}
-          title="Ctrl+F"
+          title={local("Ctrl+F")}
           onChange={(e) => setQuery(e.target.value)}
         />
         <span className="spacer" />
@@ -833,7 +847,7 @@ export default function App() {
               <span>{sync.name || sync.email}</span>
             </button>
           ) : (
-            <button onClick={() => void (loggingIn ? api.syncCancelLogin() : googleLogin())}>
+            <button title={loggingIn ? t("syncLoggingIn") : t("syncLogin")} onClick={() => void (loggingIn ? api.syncCancelLogin() : googleLogin())}>
               {AccountIcon}
               <span>{loggingIn ? t("syncLoggingIn") : t("syncLogin")}</span>
             </button>
@@ -857,6 +871,12 @@ export default function App() {
           {GearIcon}<span>{t("settings")}</span>
         </button>
       </header>
+      {noPermission ? (
+        <p className="permission">
+          <span>{t("permissionHint")}</span>
+          <button className="paused-badge" onClick={() => void api.askPermission().catch(fail)}>{t("permission")}</button>
+        </p>
+      ) : null}
 
       <main className="panes">
         <nav
@@ -864,7 +884,8 @@ export default function App() {
           aria-label={t("search")}
           onPointerDown={(e) => {
             // empty area of the tree or of a row (beside the name); the name itself is clicked or dragged
-            if (e.button !== 0 || results || (e.target as Element).closest("button")) return;
+            // (Ctrl+click is the right click of a Mac)
+            if (e.button !== 0 || (isMac && e.ctrlKey) || results || (e.target as Element).closest("button")) return;
             e.currentTarget.setPointerCapture(e.pointerId);
             const { x, y } = bandPoint(e.currentTarget, e);
             setBand({ x0: x, y0: y, x1: x, y1: y });
@@ -1375,7 +1396,7 @@ function Editor({ draft, setDraft, folderOptions, folderColor, readOnly, nameRef
       <div className="row">
         <label className="field">
           <span>{t("trigger")}</span>
-          <input value={draft.trigger} placeholder={t("triggerHint")} spellCheck={false} data-noexpand onChange={(e) => set("trigger", e.target.value)} />
+          <input value={draft.trigger} placeholder={t("triggerHint")} title={isMac ? t("triggerMacTip") : undefined} spellCheck={false} data-noexpand onChange={(e) => set("trigger", e.target.value)} />
         </label>
         <label className="field">
           <span>{t("hotkey")}</span>

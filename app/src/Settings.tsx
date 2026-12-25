@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { api, type Settings, type SyncStatus } from "./api";
-import { errText, resolveLang, type Key, type T } from "./i18n";
+import { errText, resolveLang, type Key, type T, isMac } from "./i18n";
 import { HotkeyInput } from "./HotkeyInput";
 
 type Tab = "general" | "account" | "writing" | "clipboard" | "excluded" | "data";
@@ -257,10 +257,12 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
               <input type="checkbox" checked={s.autostart} onChange={(e) => setS({ ...s, autostart: e.target.checked })} />
               {t("autostart")}
             </label>
-            <label className="check" title={t("runAsAdminHint")}>
-              <input type="checkbox" checked={s.runAsAdmin} onChange={(e) => setS({ ...s, runAsAdmin: e.target.checked })} />
-              {t("runAsAdmin")}
-            </label>
+            {isMac ? null : ( // one permission covers every app there
+              <label className="check" title={t("runAsAdminHint")}>
+                <input type="checkbox" checked={s.runAsAdmin} onChange={(e) => setS({ ...s, runAsAdmin: e.target.checked })} />
+                {t("runAsAdmin")}
+              </label>
+            )}
           </>
         ) : null}
         {tab === "account" ? (

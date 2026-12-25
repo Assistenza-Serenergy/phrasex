@@ -5,6 +5,11 @@ import type { Lang } from "./api";
 export type Key = keyof typeof it;
 const dict: Record<Lang, Record<Key, string>> = { it, en };
 
+export const isMac = /Macintosh/.test(navigator.userAgent);
+/** Windows words in the texts, said the Mac way. */
+const MAC_WORDS = [["Ctrl", "Cmd"], ["Windows", "macOS"], ["notepad.exe", "safari"]];
+export const local = (text: string) => (isMac ? MAC_WORDS.reduce((s, [win, mac]) => s.replace(win, mac), text) : text);
+
 /** Stored language, or the system one on first run. */
 export function resolveLang(stored: string): Lang {
   if (stored === "it" || stored === "en") return stored;
@@ -15,7 +20,7 @@ export type T = (key: Key, vars?: Record<string, string | number>) => string;
 
 export function translator(lang: Lang): T {
   return (key, vars) =>
-    dict[lang][key].replace(/\{(\w+)\}/g, (m, name) => (vars && name in vars ? String(vars[name]) : m));
+    local(dict[lang][key]).replace(/\{(\w+)\}/g, (m, name) => (vars && name in vars ? String(vars[name]) : m));
 }
 
 /** Translates backend error codes. */

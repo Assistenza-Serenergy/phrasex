@@ -1,0 +1,2 @@
+# run by sh / bash, here and on GitHub: never with Windows line ends
+*.sh text eol=lf
