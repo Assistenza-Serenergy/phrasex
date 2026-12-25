@@ -68,3 +68,18 @@ Se qualcosa non va, annota ora e passi, e guarda:
 Scrivi `RISULTATI-MAC.md` nella cartella del progetto: versione di macOS, processore, una riga per ogni prova, i dettagli dei soli
 problemi. Il progetto è pubblico: niente email, nomi o testi delle frasi. Mostralo a Marco e, dopo il suo sì, caricalo sul ramo
 `mac` con `git pull --rebase`, commit e push, così l'altro computer lo legge. Lascia installata la 0.3.0.
+
+## 5. Pulizia (chiesta da Marco)
+Solo quando la 0.3.0 è installata e i risultati sono sul ramo `mac`: togli da GitHub questo file e l'app di prova. Devono restare il
+progetto e le release vere (`v...`): non toccare altro.
+
+    r=Assistenza-Serenergy/phrasex
+    gh release delete mac-prova --repo $r --cleanup-tag --yes
+    for b in main mac; do
+      gh api -X DELETE repos/$r/contents/MAC.md -f branch=$b -f message="MAC.md non serve più" \
+        -f sha="$(gh api "repos/$r/contents/MAC.md?ref=$b" --jq .sha)"
+    done
+    git pull --rebase
+
+Togli anche la cartella temporanea del download e, quando Marco conferma che le sue frasi ci sono tutte, `~/Desktop/PhraseX-copia`.
+Il file dei risultati e il ramo `mac` li toglie l'altro computer quando pubblica la versione definitiva.
