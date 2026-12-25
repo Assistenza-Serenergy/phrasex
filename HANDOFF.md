@@ -127,6 +127,8 @@ Mac, and each must be able to do everything, the other system's version included
 - The user's keys wait from the first erased letter to the end of the phrase (`HoldKeys` in `deliver`): the letter typed right after an abbreviation
   reached the app before the abbreviation was erased. When the permission is deleted while the app runs, that process never sees it
   given back: `needs_restart` makes the app start again. Tried by hand on macOS 27.2 with the Italian keyboard.
+- Known limit: two abbreviations typed one right after the other at machine speed can mix letters (fine with a pause between them).
+  Idea, not tried: at the hit, once the keys are held, take the letters already queued, erase them too and type them after the phrase.
 - Keychain: our certificate isn't Apple's, so every build is another app to it (partition list = cdhash) and each reading asks for the
   Mac's password. `refresh_token` reads once and writes back, which makes the entry that build's own: one question per update.
 - GitHub's Macs are not like real ones: with less than 4 processors macOS 27 (up to 27.2) draws every web page empty, Safari's
