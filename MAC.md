@@ -1,11 +1,11 @@
-# Phrase X sul Mac: installare, provare, preparare il progetto
+# Phrase X sul Mac: installare, provare, finire la versione Mac
 
 Istruzioni per Claude Code sul Mac di Marco. Phrase X scrive frasi al posto delle abbreviazioni. Sul Mac c'è già una versione
-di prova: va sostituita con la 0.3.0 e provata. Poi questo Mac va preparato per lavorare a tutto il progetto, versione Windows
-compresa. Parla in italiano, in modo breve, un passo alla volta.
+di prova: va sostituita con la 0.3.0 e provata. Da adesso la versione Mac si finisce qui, non più sul PC Windows: correzioni,
+prove e pubblicazione le fai tu. Parla in italiano, in modo breve, un passo alla volta.
 
 ## Regole
-- In questo giro non correggere il codice: prova e annota. Le correzioni si stanno facendo sull'altro computer.
+- Prima fai tutte le prove e annota, poi correggi (parte 4).
 - Non toccare il database dei permessi (TCC.db), non disattivare protezioni di macOS, non lanciare `scripts/mac-try.sh`.
 - Permesso di Accessibilità, password e accessi (Google, GitHub) li fa Marco: digli dove cliccare e aspetta.
 - Dopo l'accesso a Google compaiono le sue frasi vere: non modificarle, non cancellarle, non copiarle nei risultati.
@@ -62,24 +62,36 @@ Se qualcosa non va, annota ora e passi, e guarda:
 4. Controlla che passino `cargo test --workspace` e, in `app`, `node node_modules/typescript/bin/tsc --noEmit`.
 5. Per pubblicare una release servono le chiavi che Marco copia dal PC con una chiavetta: la cartella `.tauri` in `~/.tauri`, e
    `google-oauth.json` e `firebase.json` in `app/src-tauri`. Non mostrarne il contenuto e non caricarle da nessuna parte.
-   Se non le ha con sé, vai avanti: servono solo più tardi.
+   Se non le ha con sé, vai avanti: servono solo per pubblicare (parte 5).
 
-## 4. Risultati
-Scrivi `RISULTATI-MAC.md` nella cartella del progetto: versione di macOS, processore, una riga per ogni prova, i dettagli dei soli
-problemi. Il progetto è pubblico: niente email, nomi o testi delle frasi. Mostralo a Marco e, dopo il suo sì, caricalo sul ramo
-`mac` con `git pull --rebase`, commit e push, così l'altro computer lo legge. Lascia installata la 0.3.0.
+## 4. Finisci la versione Mac
+Lavora sul ramo `mac`. A ogni push GitHub compila tutto e prova l'app su macOS 15, 26 e 27 (azione «Mac»; risultati e schermate
+negli allegati `try-...`, si scaricano con `gh run download`). Un push nuovo interrompe le prove in corso.
+1. **Problema aperto.** Nelle prove su macOS 15 e 27 la ricerca sopra TextEdit a schermo intero compariva, ma la frase non veniva
+   inserita. La causa non è certa: in quella prova il permesso era appena stato tolto con `tccutil reset` e ridato con l'app
+   aperta, e macOS potrebbe aver tenuto un rifiuto per i tasti inviati (`PostEvent`). `scripts/mac-try.sh` ora prova le due cose
+   separate: guarda l'ultima azione «Mac» e le prove 1 e 5 di qui sopra. Codice: `crates/listener/src/mac.rs`
+   (`permission_missing`, `ask_permission`, `listen`, `post`).
+2. Appena corretto e ancora da vedere sul Mac: il nome di una frase nuova resta sempre selezionato, anche scrivendo subito.
+3. Correggi quello che esce dalle prove, poi ripeti sul Mac quelle toccate. Ogni commit deve passare test e controllo dei tipi.
+4. Il logo nel Dock da macOS 26 finisce su un riquadro grigio, messo dal sistema. Prima di cambiarlo mostra un'anteprima a Marco.
 
-## 5. Pulizia (chiesta da Marco)
-Solo quando la 0.3.0 è installata e i risultati sono sul ramo `mac`: togli da GitHub questo file e l'app di prova. Devono restare il
-progetto e le release vere (`v...`): non toccare altro.
+## 5. Pubblica la 0.3.0 (Mac e Windows insieme)
+Marco vuole la versione definitiva su GitHub, con l'accesso Google. Chiedigli un ultimo sì subito prima del punto 4: i PC Windows
+che hanno già Phrase X si vedranno proporre l'aggiornamento.
+1. I testi del sito e della privacy per il Mac sono pronti sul ramo `sito-mac` (solo `docs/`), non ancora approvati: mostra a
+   Marco un'anteprima. Se dice di sì uniscili e aggiorna la data in `privacy.html`, altrimenti lasciali fuori.
+2. Aggiorna `HANDOFF.md` (versione, macOS non più solo sul ramo `mac`, cose imparate).
+3. Porta tutto su `main` in un solo commit: `git switch main && git pull && git merge --squash mac`, poi `git rm MAC.md`, commit e
+   push. Aspetta che le azioni «Mac» e «Windows» di quel commit finiscano bene.
+4. `python3 scripts/release.py "novità in breve"`: servono le chiavi della parte 3. Poi controlla che la release `v0.3.0` abbia
+   installer Windows, `.dmg`, `.app.tar.gz` e `latest.json`, e che funzioni il comando di installazione scritto in `HANDOFF.md`.
 
-    r=Assistenza-Serenergy/phrasex
-    gh release delete mac-prova --repo $r --cleanup-tag --yes
-    for b in main mac; do
-      gh api -X DELETE repos/$r/contents/MAC.md -f branch=$b -f message="MAC.md non serve più" \
-        -f sha="$(gh api "repos/$r/contents/MAC.md?ref=$b" --jq .sha)"
-    done
-    git pull --rebase
+## 6. Pulizia (chiesta da Marco)
+Dopo la pubblicazione su GitHub devono restare solo il progetto e le release vere (`v...`):
 
-Togli anche la cartella temporanea del download e, quando Marco conferma che le sue frasi ci sono tutte, `~/Desktop/PhraseX-copia`.
-Il file dei risultati e il ramo `mac` li toglie l'altro computer quando pubblica la versione definitiva.
+    gh release delete mac-prova --repo Assistenza-Serenergy/phrasex --cleanup-tag --yes
+    git push origin --delete mac sito-mac
+
+Controlla prima che tutto il lavoro del ramo `mac` sia su `main`, e che `MAC.md` lì non ci sia più. Quando Marco conferma che le sue
+frasi ci sono tutte, togli anche `~/Desktop/PhraseX-copia` e la cartella temporanea del download.
