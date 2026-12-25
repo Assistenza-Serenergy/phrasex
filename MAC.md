@@ -50,7 +50,7 @@ Se qualcosa non va, annota ora e passi, e guarda:
 ## 3. Prepara il progetto
 1. Controlla cosa manca tra strumenti da riga di comando di Xcode, Rust (rustup), Node 24 e `gh`. Di' a Marco cosa installeresti
    e aspetta il suo sì.
-2. Marco accede a GitHub con `gh auth login` (account Assistenza-Serenergy), poi:
+2. Marco accede a GitHub con `gh auth login -h github.com -p https --web -s workflow` (account Assistenza-Serenergy), poi:
 
        gh auth setup-git
        gh repo clone Assistenza-Serenergy/phrasex ~/Desktop/PhraseX
@@ -60,9 +60,8 @@ Se qualcosa non va, annota ora e passi, e guarda:
 3. Leggi `HANDOFF.md`, soprattutto «Two computers»: dice come si lavora dai due computer, come si crea anche la versione Windows e
    come si pubblica. Imposta nome ed email di git uguali a quelli degli ultimi commit.
 4. Controlla che passino `cargo test --workspace` e, in `app`, `node node_modules/typescript/bin/tsc --noEmit`.
-5. Per pubblicare una release servono le chiavi che Marco copia dal PC con una chiavetta: la cartella `.tauri` in `~/.tauri`, e
-   `google-oauth.json` e `firebase.json` in `app/src-tauri`. Non mostrarne il contenuto e non caricarle da nessuna parte.
-   Se non le ha con sé, vai avanti: servono solo per pubblicare (parte 5).
+5. Non servono chiavi né file da copiare: sono tra i segreti di GitHub, che compila e pubblica. L'app da provare sul Mac dopo una
+   correzione si prende dall'azione «Mac»: `gh run download <numero> --name phrasex-mac` (firma giusta, accesso Google compreso).
 
 ## 4. Finisci la versione Mac
 Lavora sul ramo `mac`. A ogni push GitHub compila tutto e prova l'app su macOS 15, 26 e 27 (azione «Mac»; risultati e schermate
@@ -84,7 +83,7 @@ che hanno già Phrase X si vedranno proporre l'aggiornamento.
 2. Aggiorna `HANDOFF.md` (versione, macOS non più solo sul ramo `mac`, cose imparate).
 3. Porta tutto su `main` in un solo commit: `git switch main && git pull && git merge --squash mac`, poi `git rm MAC.md`, commit e
    push. Aspetta che le azioni «Mac» e «Windows» di quel commit finiscano bene.
-4. `python3 scripts/release.py "novità in breve"`: servono le chiavi della parte 3. Poi controlla che la release `v0.3.0` abbia
+4. `gh workflow run release.yml -f notes="novità in breve"`: pubblica GitHub da solo. Quando ha finito controlla che la release `v0.3.0` abbia
    installer Windows, `.dmg`, `.app.tar.gz` e `latest.json`, e che funzioni il comando di installazione scritto in `HANDOFF.md`.
 
 ## 6. Pulizia (chiesta da Marco)
