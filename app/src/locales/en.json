@@ -214,6 +214,5 @@
   "updateLatest": "You already have the latest version.",
   "updateCheck": "Check for updates",
   "updateChecking": "Checking…",
-  "updateHint": "It is downloaded from GitHub. Phrase X closes and opens again with the new version: your phrases stay.",
   "errUpdateCheck": "Check failed: verify the connection and try again."
 }

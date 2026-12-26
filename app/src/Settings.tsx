@@ -140,7 +140,6 @@ function Updates({ update, updating, onUpdate, t }: { update: string | null; upd
         {update || state === "latest" ? <br /> : null}
         <span className="muted">{t("updateInstalled", { v: version })}</span>
       </p>
-      {update ? <p className="muted">{t("updateHint")}</p> : null}
       <div className="row">
         {update ? (
           <button type="button" className="primary" disabled={updating} onClick={onUpdate}>{updating ? t("updating") : t("updateTitle", { v: update })}</button>
@@ -264,7 +263,6 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
         {TABS.map(([k, label]) => (
           <button key={k} type="button" className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>
             {t(label)}
-            {k === "updates" && update ? <i className="dot" role="img" aria-label={t("updateFound", { v: update })} /> : null}
           </button>
         ))}
       </nav>

@@ -86,8 +86,8 @@ Mac, and each must be able to do everything, the other system's version included
 - Screenshots: two shortcuts in Settings > Generale (`shot_area_hotkey`, `shot_full_hotkey`, "" = off, local to each computer);
   the picture goes to the clipboard, so also to its history. Windows: `ms-screenclip:` (Snipping Tool) for an area, GDI for the
   whole screen. Mac: Phrase X presses macOS's own Cmd+Ctrl+Shift+4 / 3, because `screencapture` would need one more permission.
-- Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; a dot on "Impostazioni" and on that section,
-  and "Aggiorna" in the toolbar, say that there is one.
+- Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; only "Aggiorna" in the
+  toolbar says that there is one (the user doesn't want red dots, nor explanations next to the button).
 - Theme: system / light / dark (`data-theme` on <html> + window setTheme).
 
 ## macOS
@@ -139,6 +139,8 @@ Mac, and each must be able to do everything, the other system's version included
 - GitHub's Macs are not like real ones: with less than 4 processors macOS 27 (up to 27.2) draws every web page empty, Safari's
   too (WebKit bug 323881; the trial sets `WebKit2GPUProcessForDOMRendering`); macOS 26 there takes minutes for the first window
   of each app; the screen of the one with macOS 27 is small, so the buttons of the toolbar show only their icon.
+- Menu of the icon in the menu bar: tray-icon opens it with `performClick`, which on macOS 27.2 does nothing over a full screen
+  app (tray-icon issues 251 and 318), so `own_icon_menu` in `mac.rs` replaces that method and opens the menu itself.
 - Look: `data-os="mac"` rules at the end of styles.css redraw what WebKit draws its own way; Carlito stands in for Calibri.
   Shortcuts inside the window use Cmd, the global ones keep Ctrl; Backspace also deletes. No "run as administrator".
 - Password fields: macOS hides the keys there from every program, so abbreviations can't work (never work around it: it would

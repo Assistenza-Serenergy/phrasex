@@ -9,8 +9,8 @@
 
 use block2::RcBlock;
 use objc2::rc::{autoreleasepool, Retained};
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{define_class, msg_send, AnyThread, ClassType, DefinedClass, MainThreadOnly};
+use objc2::runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel};
+use objc2::{define_class, msg_send, sel, AnyThread, ClassType, DefinedClass, MainThreadOnly};
 use objc2_app_kit::*;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{
@@ -18,7 +18,7 @@ use objc2_core_foundation::{
     CFRunLoop, CFString, CFType, CGRect, ConcreteType,
 };
 use objc2_core_graphics::*;
-use objc2_foundation::{NSActivityOptions, NSArray, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSObject, NSObjectProtocol, NSProcessInfo, NSString, NSUserDefaults};
+use objc2_foundation::{MainThreadMarker, NSActivityOptions, NSArray, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 use phrasex_engine::Key;
 use std::ffi::c_void;
 use std::process::Command;
@@ -542,6 +542,42 @@ pub fn make_panel(window: isize, rounded: bool) {
             }
         }
     }
+}
+
+/// Our icon in the menu bar (an NSStatusItem).
+static ICON: AtomicIsize = AtomicIsize::new(0);
+
+/// tray-icon opens the menu by giving it to the icon for a moment and pressing its button (`performClick`): over a full
+/// screen app macOS 27 only highlights the icon. So here that press opens the menu itself. Call it on the main thread.
+pub fn own_icon_menu(icon: isize) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    // SAFETY: `icon` is the live NSStatusItem of our tray icon, which lasts as long as the app.
+    let Some(button) = (unsafe { (*(icon as *const NSStatusItem)).button(main) }) else { return };
+    ICON.store(icon, Relaxed);
+    let object: &AnyObject = &button;
+    let class = object.class() as *const AnyClass;
+    // SAFETY: `open_icon_menu` has the arguments of `performClick:` ("v@:@"); this process has no other status button.
+    unsafe {
+        let open: Imp = std::mem::transmute(open_icon_menu as extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject));
+        objc2::ffi::class_replaceMethod(class.cast_mut(), sel!(performClick:), open, c"v@:@".as_ptr());
+    }
+}
+
+extern "C-unwind" fn open_icon_menu(_button: *mut AnyObject, _: Sel, _: *mut AnyObject) {
+    let Some(main) = MainThreadMarker::new() else { return };
+    // SAFETY: set by `own_icon_menu`, see there.
+    let Some(icon) = (unsafe { (ICON.load(Relaxed) as *const NSStatusItem).as_ref() }) else { return };
+    let (Some(menu), Some(button)) = (icon.menu(main), icon.button(main)) else { return };
+    icon.setMenu(None); // or macOS keeps the clicks for itself
+    let below = if button.isFlipped() { button.bounds().size.height + 5.0 } else { -5.0 };
+    button.highlight(true);
+    menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, below), Some(&button)); // until it is closed
+    button.highlight(false);
+}
+
+/// Ctrl is held: with the left button it is the Mac's right click.
+pub fn control_held() -> bool {
+    NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Control)
 }
 
 /// Mouse position in screen points.

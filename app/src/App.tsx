@@ -871,7 +871,6 @@ export default function App() {
         {lib?.paused ? <button className="paused-badge" onClick={togglePause} title={t("resume")}>{t("paused")}</button> : null}
         <button className={view === "settings" ? "on" : undefined} title={t("settings")} onClick={() => setView(view === "settings" ? "library" : "settings")}>
           {GearIcon}<span>{t("settings")}</span>
-          {update ? <i className="dot" role="img" aria-label={t("updateFound", { v: update })} /> : null}
         </button>
       </header>
       {noPermission ? (

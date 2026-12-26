@@ -214,6 +214,5 @@
   "updateLatest": "Hai già l'ultima versione.",
   "updateCheck": "Verifica aggiornamenti",
   "updateChecking": "Controllo…",
-  "updateHint": "Viene scaricata da GitHub. Phrase X si chiude e si riapre con la versione nuova: le frasi restano.",
   "errUpdateCheck": "Controllo non riuscito: verifica la connessione e riprova."
 }

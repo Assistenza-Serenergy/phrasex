@@ -2016,10 +2016,20 @@ fn main() {
                 })
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        #[cfg(target_os = "macos")]
+                        if phrasex_listener::control_held() {
+                            let _ = tray.with_inner_tray_icon(|t| t.show_menu());
+                            return;
+                        }
                         show_main(tray.app_handle());
                     }
                 })
                 .build(app)?;
+            #[cfg(target_os = "macos")]
+            if let Some(tray) = app.tray_by_id("main") {
+                let icon = tray.with_inner_tray_icon(|t| t.ns_status_item().map(|i| &*i as *const _ as isize))?;
+                icon.into_iter().for_each(phrasex_listener::own_icon_menu);
+            }
 
             {
                 let state = handle.state::<AppState>();
