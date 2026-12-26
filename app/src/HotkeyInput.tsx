@@ -1,4 +1,4 @@
-import type { KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent } from "react";
 import { api } from "./api";
 import { isMac } from "./i18n";
 
@@ -20,14 +20,22 @@ function shortcutFrom(e: KeyboardEvent): string | null {
   return [...mods, key].join("+");
 }
 
-/** Click, then press the key combination. Backspace/Delete clears it. `onError`: a shortcut of the Settings is already taken. */
-export function HotkeyInput({ value, onChange, onError, placeholder, id }: {
+/** Click, then press the key combination. Backspace/Delete clears it. `onError`: a shortcut of the Settings is already taken.
+ *  `leave`: the field is left once the keys are released, because the shortcuts work only then. Not in the library: there
+ *  the next Backspace, meant for the field, would delete the phrase. */
+export function HotkeyInput({ value, onChange, onError, leave, placeholder, id }: {
   value: string;
   onChange: (v: string) => void;
   onError?: (e: unknown) => void;
+  leave?: boolean;
   placeholder: string;
   id?: string;
 }) {
+  const recorded = useRef(false);
+  const record = (shortcut: string) => {
+    recorded.current = true;
+    onChange(shortcut);
+  };
   return (
     <input
       id={id}
@@ -36,7 +44,10 @@ export function HotkeyInput({ value, onChange, onError, placeholder, id }: {
       data-noexpand
       value={isMac ? value.replace("Super", "Cmd") : value}
       // global shortcuts would swallow the combination: switch them off while recording
-      onFocus={() => void api.setRecordingHotkey(true).catch(() => {})}
+      onFocus={() => {
+        recorded.current = false;
+        void api.setRecordingHotkey(true).catch(() => {});
+      }}
       onBlur={() => void api.setRecordingHotkey(false).catch((e) => onError?.(e))}
       placeholder={placeholder}
       onKeyDown={(e) => {
@@ -44,12 +55,13 @@ export function HotkeyInput({ value, onChange, onError, placeholder, id }: {
         e.preventDefault();
         if (!e.ctrlKey && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) return onChange("");
         const s = shortcutFrom(e);
-        if (s) onChange(s);
+        if (s) record(s);
       }}
       onKeyUp={(e) => {
         // Windows tells only when Print Screen is released
         const s = e.code === "PrintScreen" && shortcutFrom(e);
-        if (s) onChange(s);
+        if (s) record(s);
+        if (leave && recorded.current && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) e.currentTarget.blur();
       }}
     />
   );

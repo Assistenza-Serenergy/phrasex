@@ -206,7 +206,7 @@
   "phraseColorDefault": "Azzurro (predefinito)",
   "shotAreaHotkey": "Screenshot di un'area",
   "shotFullHotkey": "Screenshot di tutto lo schermo",
-  "shotHint": "L'immagine va negli appunti: incollala dove vuoi. Per togliere una scorciatoia premi Backspace.",
+  "shotHint": "L'immagine va negli appunti: incollala dove vuoi. Per togliere una scorciatoia clicca il campo e premi Backspace.",
   "errShotHotkeyUnavailable": "Salvato, ma la scorciatoia dello screenshot è già in uso. Per usare Stamp, spegni «Usa il tasto Stamp per aprire l'acquisizione schermo» in Impostazioni di Windows > Accessibilità > Tastiera.",
   "settingsUpdates": "Aggiornamenti",
   "updateInstalled": "Versione installata: {v}",

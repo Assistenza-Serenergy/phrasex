@@ -206,7 +206,7 @@
   "phraseColorDefault": "Light blue (default)",
   "shotAreaHotkey": "Screenshot of an area",
   "shotFullHotkey": "Screenshot of the whole screen",
-  "shotHint": "The picture goes to the clipboard: paste it anywhere. Press Backspace to remove a shortcut.",
+  "shotHint": "The picture goes to the clipboard: paste it anywhere. To remove a shortcut, click its field and press Backspace.",
   "errShotHotkeyUnavailable": "Saved, but the screenshot shortcut is already in use. To use Print Screen, turn off \"Use the Print screen key to open screen capture\" in Windows Settings > Accessibility > Keyboard.",
   "settingsUpdates": "Updates",
   "updateInstalled": "Installed version: {v}",

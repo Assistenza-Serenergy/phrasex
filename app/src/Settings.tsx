@@ -280,7 +280,7 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
               </label>
               <label className="field">
                 <span>{t("popupHotkey")}</span>
-                <HotkeyInput value={s.popupHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, popupHotkey: v })} />
+                <HotkeyInput value={s.popupHotkey} placeholder={t("hotkeyHint")} leave onError={showError} onChange={(v) => setS({ ...s, popupHotkey: v })} />
               </label>
             </div>
             <div className="row">
@@ -304,11 +304,11 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
             <div className="row" title={t("shotHint")}>
               <label className="field">
                 <span>{t("shotAreaHotkey")}</span>
-                <HotkeyInput value={s.shotAreaHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, shotAreaHotkey: v })} />
+                <HotkeyInput value={s.shotAreaHotkey} placeholder={t("hotkeyHint")} leave onError={showError} onChange={(v) => setS({ ...s, shotAreaHotkey: v })} />
               </label>
               <label className="field">
                 <span>{t("shotFullHotkey")}</span>
-                <HotkeyInput value={s.shotFullHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, shotFullHotkey: v })} />
+                <HotkeyInput value={s.shotFullHotkey} placeholder={t("hotkeyHint")} leave onError={showError} onChange={(v) => setS({ ...s, shotFullHotkey: v })} />
               </label>
             </div>
             <p className="muted">{t("shotHint")}</p>
@@ -373,7 +373,7 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
             <div className="row">
               <label className="field">
                 <span>{t("clipHotkey")}</span>
-                <HotkeyInput value={s.clipHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, clipHotkey: v })} />
+                <HotkeyInput value={s.clipHotkey} placeholder={t("hotkeyHint")} leave onError={showError} onChange={(v) => setS({ ...s, clipHotkey: v })} />
               </label>
               <span className="field" />
             </div>
