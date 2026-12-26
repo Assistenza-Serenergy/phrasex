@@ -530,6 +530,8 @@ sleep 5
 picture() {
   for _ in $(seq 10); do osascript -e 'clipboard info' | grep -qE 'PNGf|TIFF' && { echo yes; return; }; sleep 1; done
 }
+in_history() { sql "SELECT count(*) FROM clip WHERE image IS NOT NULL"; }
+before=$(in_history)
 printf text | pbcopy
 press 'key code 18 using {control down, option down}' 2
 check "screenshot of the whole screen" yes "$(picture)"
@@ -538,7 +540,8 @@ press 'key code 19 using {control down, option down}' 3
 shot selecting-area
 hand drag "Prima" "Impostazioni"
 check "screenshot of an area" yes "$(picture)"
-osascript -e 'clipboard info' >> "$out/clipboard.txt"
+sleep 1
+check "both screenshots in the clipboard history" $((before + 2)) "$(in_history)"
 press 'key code 53'
 edit
 types "permission given again, at the next start" "btw" "by the way"
