@@ -523,8 +523,23 @@ until_text "by the way"
 [ "$got" = "by the way" ] && say "OK      permission given again from its button" ||
   say "SKIPPED permission given again from its button, at once: only a real switch can tell"
 stop
+sql "INSERT OR REPLACE INTO setting VALUES ('shot_full_hotkey', 'Ctrl+Alt+1'), ('shot_area_hotkey', 'Ctrl+Alt+2')"
 open "$app"
 sleep 5
+# the screenshots: a picture has to take the place of the text in the clipboard
+picture() {
+  for _ in $(seq 10); do osascript -e 'clipboard info' | grep -qE 'PNGf|TIFF' && { echo yes; return; }; sleep 1; done
+}
+printf text | pbcopy
+press 'key code 18 using {control down, option down}' 2
+check "screenshot of the whole screen" yes "$(picture)"
+printf text | pbcopy
+press 'key code 19 using {control down, option down}' 3
+shot selecting-area
+hand drag "Prima" "Impostazioni"
+check "screenshot of an area" yes "$(picture)"
+osascript -e 'clipboard info' >> "$out/clipboard.txt"
+press 'key code 53'
 edit
 types "permission given again, at the next start" "btw" "by the way"
 

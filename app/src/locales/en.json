@@ -203,5 +203,17 @@
   "colorApplied": "Colour applied",
   "phraseColor": "Colour",
   "phraseColorFolder": "Same as the folder",
-  "phraseColorDefault": "Light blue (default)"
+  "phraseColorDefault": "Light blue (default)",
+  "shotAreaHotkey": "Screenshot of an area",
+  "shotFullHotkey": "Screenshot of the whole screen",
+  "shotHint": "The picture goes to the clipboard: paste it anywhere. Press Backspace to remove a shortcut.",
+  "errShotHotkeyUnavailable": "Saved, but the screenshot shortcut is already in use. To use Print Screen, turn off \"Use the Print screen key to open screen capture\" in Windows Settings > Accessibility > Keyboard.",
+  "settingsUpdates": "Updates",
+  "updateInstalled": "Installed version: {v}",
+  "updateFound": "Version {v} is available.",
+  "updateLatest": "You already have the latest version.",
+  "updateCheck": "Check for updates",
+  "updateChecking": "Checking…",
+  "updateHint": "It is downloaded from GitHub. Phrase X closes and opens again with the new version: your phrases stay.",
+  "errUpdateCheck": "Check failed: verify the connection and try again."
 }

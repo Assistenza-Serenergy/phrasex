@@ -111,7 +111,7 @@ export default function App() {
   const [updating, setUpdating] = useState(false);
   useEffect(() => {
     void api.updateAvailable().then(setUpdate).catch(() => {});
-    const un = listen<string>("update-available", (ev) => setUpdate(ev.payload));
+    const un = listen<string | null>("update-available", (ev) => setUpdate(ev.payload));
     return () => void un.then((f) => f());
   }, []);
 
@@ -768,6 +768,11 @@ export default function App() {
     return { x: e.clientX - r.left + nav.scrollLeft, y: e.clientY - r.top + nav.scrollTop };
   }
 
+  function installUpdate() {
+    setUpdating(true);
+    api.updateInstall().catch((e) => (setUpdating(false), fail(e)));
+  }
+
   async function googleLogin() {
     setLoggingIn(true);
     try {
@@ -858,10 +863,7 @@ export default function App() {
             className="accent"
             disabled={updating}
             title={t("updateTitle", { v: update })}
-            onClick={() => {
-              setUpdating(true);
-              api.updateInstall().catch((e) => (setUpdating(false), fail(e)));
-            }}
+            onClick={installUpdate}
           >
             {updating ? t("updating") : t("update")}
           </button>
@@ -869,6 +871,7 @@ export default function App() {
         {lib?.paused ? <button className="paused-badge" onClick={togglePause} title={t("resume")}>{t("paused")}</button> : null}
         <button className={view === "settings" ? "on" : undefined} title={t("settings")} onClick={() => setView(view === "settings" ? "library" : "settings")}>
           {GearIcon}<span>{t("settings")}</span>
+          {update ? <i className="dot" role="img" aria-label={t("updateFound", { v: update })} /> : null}
         </button>
       </header>
       {noPermission ? (
@@ -981,7 +984,7 @@ export default function App() {
 
         <section className="detail">
           {view === "settings" && settings ? (
-            <SettingsView key={lang} initial={settings} t={t} onSaved={setSettings} onImported={() => void refresh()} />
+            <SettingsView key={lang} initial={settings} t={t} update={update} updating={updating} onUpdate={installUpdate} onSaved={setSettings} onImported={() => void refresh()} />
           ) : trashSel !== null ? (
             <TrashView key={String(trashSel) + trashMulti.join()} items={trash} selected={trashSel} group={trashMulti} onSelect={(w) => void openTrash(w)} onCancelGroup={() => setTrashMulti([])} onRestore={restoreTrash} onDelete={deleteForever} t={t} />
           ) : multi.length > 1 ? (

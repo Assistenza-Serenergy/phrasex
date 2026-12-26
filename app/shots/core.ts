@@ -20,7 +20,7 @@ const library = {
   ],
 };
 const settings = {
-  lang: "it", popupHotkey: "Ctrl+Space", clipHotkey: "Ctrl+Shift+V", autostart: true, runAsAdmin: false, excludedApps: ["keepass.exe"],
+  lang: "it", popupHotkey: "Ctrl+Space", clipHotkey: "Ctrl+Shift+V", shotAreaHotkey: "Ctrl+Shift+S", shotFullHotkey: "", autostart: true, runAsAdmin: false, excludedApps: ["keepass.exe"],
   clipHistory: true, fixDoubleCaps: true, capitalizeSentences: false, popupSort: "uses", theme: "system", shareWith: ["collega@x-holding.it"],
 };
 const answers: Record<string, unknown> = {
@@ -30,7 +30,7 @@ const answers: Record<string, unknown> = {
     { id: 1, text: "ordine n. 2026/418 spedito oggi", image: "" },
     { id: 2, text: "IT60 X054 2811 1010 0000 0123 456", image: "" },
   ],
-  running_apps: ["outlook.exe", "chrome.exe"], update_available: null,
+  running_apps: ["outlook.exe", "chrome.exe"], update_available: q.has("update") ? "0.4.0" : null,
   form_pending: q.get("w") !== "form" ? null : [
     { label: "Nome", kind: "text", options: [], checkText: "" }, { label: "Note", kind: "multiline", options: [], checkText: "" },
     { label: "Taglia", kind: "choice", options: ["S", "M", "L"], checkText: "" }, { label: "Data", kind: "date", options: [], checkText: "" },

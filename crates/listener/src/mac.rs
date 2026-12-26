@@ -655,6 +655,8 @@ mod code {
     pub const BACKSPACE: u16 = 51;
     pub const ESC: u16 = 53;
     pub const CMD: u16 = 55;
+    pub const THREE: u16 = 20;
+    pub const FOUR: u16 = 21;
     pub const LEFT: u16 = 123;
     pub const RIGHT: u16 = 124;
     pub const F: [u16; 12] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111];
@@ -920,6 +922,15 @@ impl phrasex_engine::macros::Context for System {
     fn form(&self, _: &[phrasex_engine::macros::Field]) -> Option<std::collections::HashMap<String, String>> {
         None
     }
+}
+
+/// Takes a picture of the screen to the clipboard: `area` = the user selects it. These are macOS's own shortcuts: its
+/// `screencapture` command would ask for the permission to record the screen, again every month.
+/// ponytail: does nothing if the user turned them off in System Settings > Keyboard; read them from there if it happens.
+pub fn screenshot(area: bool) {
+    wait_modifiers_released();
+    let mods = CGEventFlags::MaskCommand | CGEventFlags::MaskControl | CGEventFlags::MaskShift;
+    press(if area { code::FOUR } else { code::THREE }, mods);
 }
 
 // ---------- opening things ----------

@@ -26,6 +26,8 @@ export type Settings = {
   excludedApps: string[];
   clipHistory: boolean;
   clipHotkey: string;
+  shotAreaHotkey: string; // "" = off
+  shotFullHotkey: string;
   fixDoubleCaps: boolean;
   capitalizeSentences: boolean;
   popupSort: "uses" | "name" | "tree";
@@ -52,6 +54,7 @@ export const api = {
   reorderEntries: (ids: number[]) => invoke<void>("reorder_entries", { ids }),
   sortFolder: (folderId: number | null) => invoke<void>("sort_folder", { folderId }),
   updateAvailable: () => invoke<string | null>("update_available"),
+  updateCheck: () => invoke<string | null>("update_check"),
   updateInstall: () => invoke<void>("update_install"),
   permissionMissing: () => invoke<boolean>("permission_missing"),
   askPermission: () => invoke<void>("ask_permission"),

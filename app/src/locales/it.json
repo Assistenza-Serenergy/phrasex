@@ -203,5 +203,17 @@
   "colorApplied": "Colore applicato",
   "phraseColor": "Colore",
   "phraseColorFolder": "Come la cartella",
-  "phraseColorDefault": "Azzurro (predefinito)"
+  "phraseColorDefault": "Azzurro (predefinito)",
+  "shotAreaHotkey": "Screenshot di un'area",
+  "shotFullHotkey": "Screenshot di tutto lo schermo",
+  "shotHint": "L'immagine va negli appunti: incollala dove vuoi. Per togliere una scorciatoia premi Backspace.",
+  "errShotHotkeyUnavailable": "Salvato, ma la scorciatoia dello screenshot è già in uso. Per usare Stamp, spegni «Usa il tasto Stamp per aprire l'acquisizione schermo» in Impostazioni di Windows > Accessibilità > Tastiera.",
+  "settingsUpdates": "Aggiornamenti",
+  "updateInstalled": "Versione installata: {v}",
+  "updateFound": "È disponibile la versione {v}.",
+  "updateLatest": "Hai già l'ultima versione.",
+  "updateCheck": "Verifica aggiornamenti",
+  "updateChecking": "Controllo…",
+  "updateHint": "Viene scaricata da GitHub. Phrase X si chiude e si riapre con la versione nuova: le frasi restano.",
+  "errUpdateCheck": "Controllo non riuscito: verifica la connessione e riprova."
 }

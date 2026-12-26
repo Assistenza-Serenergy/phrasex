@@ -683,6 +683,41 @@ pub fn needs_restart() -> bool {
     false
 }
 
+/// Takes a picture of the screen to the clipboard: `area` = the user selects it, with Windows' own Snipping Tool.
+pub fn screenshot(area: bool) {
+    if area {
+        return open_url("ms-screenclip:");
+    }
+    let Some(dib) = screen_dib() else { return };
+    with_clipboard(|| unsafe {
+        EmptyClipboard();
+        set_bytes(CF_DIB, &dib);
+    });
+}
+
+/// Every monitor in one picture, as Print Screen does (32 bits, bottom-up).
+fn screen_dib() -> Option<Vec<u8>> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe {
+        let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
+        let screen = GetDC(null_mut());
+        let memory = CreateCompatibleDC(screen);
+        let bitmap = CreateCompatibleBitmap(screen, w, h);
+        let before = SelectObject(memory, bitmap);
+        let copied = BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT) != 0;
+        SelectObject(memory, before);
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+        let mut dib = vec![0u8; 40 + (w * h * 4) as usize];
+        let rows = GetDIBits(memory, bitmap, 0, h as u32, dib[40..].as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+        DeleteObject(bitmap);
+        DeleteDC(memory);
+        ReleaseDC(null_mut(), screen);
+        std::ptr::copy_nonoverlapping((&raw const info.bmiHeader).cast::<u8>(), dib.as_mut_ptr(), 40);
+        (copied && rows == h).then_some(dib)
+    }
+}
+
 /// Opens a web page in the default browser (ShellExecute: works from an elevated Phrase X too,
 /// and keeps long URLs with `&` intact).
 pub fn open_url(url: &str) {
@@ -695,4 +730,14 @@ pub fn open_url(url: &str) {
 /// True when Phrase X runs as administrator (UAC elevated): only then can it type into elevated windows.
 pub fn is_elevated() -> bool {
     unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() != 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn whole_screen_becomes_a_picture() {
+        let dib = super::screen_dib().expect("picture of the screen");
+        let png = crate::clipimg::dib_to_png(&dib).expect("readable picture");
+        assert!(png.starts_with(b"\x89PNG"));
+    }
 }

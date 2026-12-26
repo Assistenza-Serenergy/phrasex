@@ -83,6 +83,11 @@ Mac, and each must be able to do everything, the other system's version included
   Phrase X then runs elevated, so computer use can't click in it (UIPI).
 - Trash: JSON snapshot per deletion, restore into the original parent, purged after 30 days.
 - Clipboard history: text and images (PNG, max 20 images of 200 items); password-manager content skipped.
+- Screenshots: two shortcuts in Settings > Generale (`shot_area_hotkey`, `shot_full_hotkey`, "" = off, local to each computer);
+  the picture goes to the clipboard, so also to its history. Windows: `ms-screenclip:` (Snipping Tool) for an area, GDI for the
+  whole screen. Mac: Phrase X presses macOS's own Cmd+Ctrl+Shift+4 / 3, because `screencapture` would need one more permission.
+- Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; a dot on "Impostazioni" and on that section,
+  and "Aggiorna" in the toolbar, say that there is one.
 - Theme: system / light / dark (`data-theme` on <html> + window setTheme).
 
 ## macOS

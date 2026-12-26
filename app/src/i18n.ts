@@ -29,6 +29,8 @@ export function errText(t: T, e: unknown): string {
   if (code === "invalid_hotkey") return t("errInvalidHotkey");
   if (code.startsWith("hotkey_unavailable")) return t("errHotkeyUnavailable");
   if (code === "popup_hotkey_unavailable") return t("errPopupHotkeyUnavailable");
+  if (code === "shot_hotkey_unavailable") return t(isMac ? "errHotkeyUnavailable" : "errShotHotkeyUnavailable");
+  if (code === "update_check_failed") return t("errUpdateCheck");
   if (code === "folder_loop") return t("errFolderLoop");
   if (code === "import_invalid") return t("errImportInvalid");
   if (code === "import_phraseexpress") return t("errImportPhraseExpress");

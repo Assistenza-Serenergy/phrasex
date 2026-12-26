@@ -3,8 +3,9 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type Settings, type SyncStatus } from "./api";
 import { errText, resolveLang, type Key, type T, isMac } from "./i18n";
 import { HotkeyInput } from "./HotkeyInput";
+import { version } from "../package.json";
 
-type Tab = "general" | "account" | "writing" | "clipboard" | "excluded" | "data";
+type Tab = "general" | "account" | "writing" | "clipboard" | "excluded" | "data" | "updates";
 const TABS: [Tab, Key][] = [
   ["general", "settingsGeneral"],
   ["account", "settingsAccountTab"],
@@ -12,6 +13,7 @@ const TABS: [Tab, Key][] = [
   ["clipboard", "settingsClipboard"],
   ["excluded", "excludedApps"],
   ["data", "settingsData"],
+  ["updates", "settingsUpdates"],
 ];
 type Msg = { text: string; error: boolean; title?: string }; // title = tooltip (e.g. the exported file path)
 export const IMPORT_ACCEPT = ".json,.csv,.txt";
@@ -114,6 +116,43 @@ function CloudSync({ t }: { t: T }) {
   );
 }
 
+/** Installed version, check on GitHub, and the button that downloads and installs a newer one. */
+function Updates({ update, updating, onUpdate, t }: { update: string | null; updating: boolean; onUpdate: () => void; t: T }) {
+  const [state, setState] = useState<"idle" | "checking" | "latest">("idle");
+  const [fail, setFail] = useState("");
+
+  async function check() {
+    setFail("");
+    setState("checking");
+    try {
+      setState((await api.updateCheck()) ? "idle" : "latest"); // a newer one arrives with the "update-available" event
+    } catch (e) {
+      setState("idle");
+      setFail(errText(t, e));
+    }
+  }
+
+  return (
+    <>
+      <h2>{t("settingsUpdates")}</h2>
+      <p>
+        {update ? <strong>{t("updateFound", { v: update })}</strong> : state === "latest" ? t("updateLatest") : null}
+        {update || state === "latest" ? <br /> : null}
+        <span className="muted">{t("updateInstalled", { v: version })}</span>
+      </p>
+      {update ? <p className="muted">{t("updateHint")}</p> : null}
+      <div className="row">
+        {update ? (
+          <button type="button" className="primary" disabled={updating} onClick={onUpdate}>{updating ? t("updating") : t("updateTitle", { v: update })}</button>
+        ) : (
+          <button type="button" disabled={state === "checking"} onClick={() => void check()}>{state === "checking" ? t("updateChecking") : t("updateCheck")}</button>
+        )}
+      </div>
+      {fail ? <p className="msg error" role="status">{fail}</p> : null}
+    </>
+  );
+}
+
 /** Removable chips plus a field to add more (Enter or "Aggiungi"); `parse` turns the typed text into new items. */
 function ListEditor({ items, onChange, parse, placeholder, email, t }: {
   items: string[];
@@ -160,12 +199,20 @@ function ListEditor({ items, onChange, parse, placeholder, email, t }: {
   );
 }
 
-export function SettingsView({ initial, onSaved, onImported, t }: { initial: Settings; onSaved: (s: Settings) => void; onImported: () => void; t: T }) {
+export function SettingsView({ initial, onSaved, onImported, update, updating, onUpdate, t }: {
+  initial: Settings;
+  onSaved: (s: Settings) => void;
+  onImported: () => void;
+  update: string | null;
+  updating: boolean;
+  onUpdate: () => void;
+  t: T;
+}) {
   const [s, setS] = useState<Settings>(() => ({ ...initial, lang: resolveLang(initial.lang) }));
   const [recent, setRecent] = useState<string[]>([]);
   const [msg, setMsg] = useState<Msg | null>(null);
   const [tab, setTab] = useState<Tab>("general");
-
+  const showError = (e: unknown) => setMsg({ text: errText(t, e), error: true });
 
   useEffect(() => {
     void api.runningApps().then(setRecent);
@@ -215,7 +262,10 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
     <div className="settings-layout">
       <nav className="settings-tabs" aria-label={t("settings")}>
         {TABS.map(([k, label]) => (
-          <button key={k} type="button" className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>{t(label)}</button>
+          <button key={k} type="button" className={tab === k ? "on" : undefined} onClick={() => setTab(k)}>
+            {t(label)}
+            {k === "updates" && update ? <i className="dot" role="img" aria-label={t("updateFound", { v: update })} /> : null}
+          </button>
         ))}
       </nav>
       <form className="editor settings" onSubmit={(e) => e.preventDefault()}>
@@ -232,7 +282,7 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
               </label>
               <label className="field">
                 <span>{t("popupHotkey")}</span>
-                <HotkeyInput value={s.popupHotkey} placeholder={t("hotkeyHint")} onChange={(v) => setS({ ...s, popupHotkey: v })} />
+                <HotkeyInput value={s.popupHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, popupHotkey: v })} />
               </label>
             </div>
             <div className="row">
@@ -253,6 +303,17 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
                 </select>
               </label>
             </div>
+            <div className="row" title={t("shotHint")}>
+              <label className="field">
+                <span>{t("shotAreaHotkey")}</span>
+                <HotkeyInput value={s.shotAreaHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, shotAreaHotkey: v })} />
+              </label>
+              <label className="field">
+                <span>{t("shotFullHotkey")}</span>
+                <HotkeyInput value={s.shotFullHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, shotFullHotkey: v })} />
+              </label>
+            </div>
+            <p className="muted">{t("shotHint")}</p>
             <label className="check">
               <input type="checkbox" checked={s.autostart} onChange={(e) => setS({ ...s, autostart: e.target.checked })} />
               {t("autostart")}
@@ -314,7 +375,7 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
             <div className="row">
               <label className="field">
                 <span>{t("clipHotkey")}</span>
-                <HotkeyInput value={s.clipHotkey} placeholder={t("hotkeyHint")} onChange={(v) => setS({ ...s, clipHotkey: v })} />
+                <HotkeyInput value={s.clipHotkey} placeholder={t("hotkeyHint")} onError={showError} onChange={(v) => setS({ ...s, clipHotkey: v })} />
               </label>
               <span className="field" />
             </div>
@@ -361,6 +422,7 @@ export function SettingsView({ initial, onSaved, onImported, t }: { initial: Set
             </div>
           </>
         ) : null}
+        {tab === "updates" ? <Updates update={update} updating={updating} onUpdate={onUpdate} t={t} /> : null}
         {msg ? <p className={msg.error ? "msg error" : "msg"} role="status" title={msg.title}>{msg.text}</p> : null}
       </form>
     </div>

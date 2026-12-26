@@ -369,3 +369,7 @@ button.paused-badge { color: var(--danger); border-color: var(--danger); }
 [data-os="mac"] ::-webkit-scrollbar-button:vertical:end:increment { display: block; background: conic-gradient(from -32deg at bottom, var(--thumb) 64deg, transparent 0) center 3.5px / 9px 7px no-repeat; }
 [data-os="mac"] ::-webkit-scrollbar-button:horizontal:start:decrement { display: block; background: conic-gradient(from 58deg at left, var(--thumb) 64deg, transparent 0) 4.5px center / 7px 9px no-repeat; }
 [data-os="mac"] ::-webkit-scrollbar-button:horizontal:end:increment { display: block; background: conic-gradient(from 238deg at right, var(--thumb) 64deg, transparent 0) 3.5px center / 7px 9px no-repeat; }
+
+/* a new version is out: on the Settings button and on its section */
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--danger); flex: none; }
+.settings-tabs .dot { margin-left: auto; }

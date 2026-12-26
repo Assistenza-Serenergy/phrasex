@@ -30,6 +30,8 @@ struct AppState {
     hotkeys: Mutex<HashMap<u32, Vec<i64>>>,
     popup_hotkey: Mutex<Option<u32>>,
     clip_hotkey: Mutex<Option<u32>>,
+    /// Screenshot shortcuts: id -> true to select an area, false for the whole screen.
+    shot_hotkeys: Mutex<HashMap<u32, bool>>,
     form: Mutex<Option<PendingForm>>,
     /// Phrases waiting for the user's pick in the chooser (shared trigger or hotkey).
     choice: Mutex<Option<Choice>>,
@@ -152,6 +154,11 @@ struct Settings {
     excluded_apps: Vec<String>,
     clip_history: bool,
     clip_hotkey: String,
+    /// Screenshots, "" = off. Not synced: the keys that are free (and Print Screen) differ between computers.
+    #[serde(default)]
+    shot_area_hotkey: String,
+    #[serde(default)]
+    shot_full_hotkey: String,
     fix_double_caps: bool,
     capitalize_sentences: bool,
     /// Order of the phrases in the popup and in the menus: "uses" (most used first), "name" (A-Z) or "tree" (as in the library).
@@ -230,6 +237,8 @@ fn load_settings(app: &AppHandle, store: &Store) -> Settings {
         lang: get("lang"),
         popup_hotkey: or(get("popup_hotkey"), DEFAULT_POPUP_HOTKEY),
         clip_hotkey: or(get("clip_hotkey"), DEFAULT_CLIP_HOTKEY),
+        shot_area_hotkey: get("shot_area_hotkey"),
+        shot_full_hotkey: get("shot_full_hotkey"),
         clip_history: get("clip_history") != "off",
         fix_double_caps: get("fix_double_caps") != "off",
         capitalize_sentences: get("capitalize_sentences") == "on",
@@ -263,8 +272,8 @@ fn lang(store: &Store) -> String {
 // ---------- reload: engine, tray menu, global hotkeys ----------
 
 /// Applies the stored library and settings everywhere. Returns ids of phrases and of folders whose hotkey
-/// could not be registered, and whether the popup hotkey failed.
-fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
+/// could not be registered, and the error code if one of the shortcuts in Settings failed.
+fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'static str>)> {
     SYNC_DIRTY.store(true, Relaxed);
     let state = app.state::<AppState>();
     let s = load_settings(app, store);
@@ -283,19 +292,27 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
     if state.recording.load(Relaxed) {
-        return Ok((vec![], vec![], false)); // a shortcut field is listening: re-registered when it loses focus
+        return Ok((vec![], vec![], None)); // a shortcut field is listening: re-registered when it loses focus
     }
-    let mut popup_failed = false;
+    let mut settings_failed = None;
     let settings = s;
-    let mut register = |hk: &str| match hk.parse::<Shortcut>() {
+    let mut register = |hk: &str, code| match hk.parse::<Shortcut>() {
         Ok(sc) if gs.register(sc).is_ok() => Some(sc.id()),
         _ => {
-            popup_failed = true;
+            settings_failed.get_or_insert(code);
             None
         }
     };
-    *state.popup_hotkey.lock().unwrap() = register(&settings.popup_hotkey);
-    *state.clip_hotkey.lock().unwrap() = if settings.clip_history { register(&settings.clip_hotkey) } else { None };
+    *state.popup_hotkey.lock().unwrap() = register(&settings.popup_hotkey, "popup_hotkey_unavailable");
+    *state.clip_hotkey.lock().unwrap() = if settings.clip_history { register(&settings.clip_hotkey, "hotkey_unavailable") } else { None };
+    *state.shot_hotkeys.lock().unwrap() = [(&settings.shot_area_hotkey, true), (&settings.shot_full_hotkey, false)]
+        .into_iter()
+        .filter(|(hk, _)| !hk.is_empty())
+        .filter_map(|(hk, area)| Some((register(hk, "shot_hotkey_unavailable")?, area)))
+        .collect();
+    let in_settings = |id: u32| {
+        Some(id) == *state.popup_hotkey.lock().unwrap() || Some(id) == *state.clip_hotkey.lock().unwrap() || state.shot_hotkeys.lock().unwrap().contains_key(&id)
+    };
     let mut map: HashMap<u32, Vec<i64>> = HashMap::new();
     let mut failed = Vec::new();
     let entries = store.entries().map_err(err)?;
@@ -305,7 +322,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
             failed.push(e.id);
             continue;
         };
-        if Some(sc.id()) == *state.popup_hotkey.lock().unwrap() || Some(sc.id()) == *state.clip_hotkey.lock().unwrap() {
+        if in_settings(sc.id()) {
             failed.push(e.id);
         } else if let Some(ids) = map.get_mut(&sc.id()) {
             ids.push(e.id); // shared shortcut: a menu lets the user pick
@@ -327,7 +344,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
         };
         let inside = subtree(&links, f.id);
         let ids = entries.iter().filter(|e| e.enabled && e.folder_id.is_some_and(|id| inside.contains(&id))).map(|e| e.id);
-        if Some(sc.id()) == *state.popup_hotkey.lock().unwrap() || Some(sc.id()) == *state.clip_hotkey.lock().unwrap() {
+        if in_settings(sc.id()) {
             failed_folders.push(f.id);
         } else if let Some(list) = map.get_mut(&sc.id()) {
             list.extend(ids.filter(|id| !list.contains(id)).collect::<Vec<_>>());
@@ -338,7 +355,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, bool)> {
         }
     }
     *state.hotkeys.lock().unwrap() = map;
-    Ok((failed, failed_folders, popup_failed))
+    Ok((failed, failed_folders, settings_failed))
 }
 
 // ---------- cloud sync ("Accedi con Google") ----------
@@ -788,7 +805,9 @@ fn settings(app: AppHandle, state: State<AppState>) -> Settings {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<()> {
-    if settings.popup_hotkey.parse::<Shortcut>().is_err() || settings.clip_hotkey.parse::<Shortcut>().is_err() {
+    let bad = |hk: &str| hk.parse::<Shortcut>().is_err();
+    let shots = [("shot_area_hotkey", settings.shot_area_hotkey.trim()), ("shot_full_hotkey", settings.shot_full_hotkey.trim())];
+    if bad(&settings.popup_hotkey) || bad(&settings.clip_hotkey) || shots.iter().any(|(_, hk)| !hk.is_empty() && bad(hk)) {
         return Err("invalid_hotkey".into());
     }
     let store = state.store.lock().unwrap();
@@ -800,6 +819,9 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     store.set_setting("lang", &settings.lang).map_err(err)?;
     store.set_setting("popup_hotkey", settings.popup_hotkey.trim()).map_err(err)?;
     store.set_setting("clip_hotkey", settings.clip_hotkey.trim()).map_err(err)?;
+    for (key, hk) in shots {
+        store.set_setting(key, hk).map_err(err)?;
+    }
     store.set_setting("clip_history", if settings.clip_history { "on" } else { "off" }).map_err(err)?;
     store.set_setting("fix_double_caps", if settings.fix_double_caps { "on" } else { "off" }).map_err(err)?;
     store.set_setting("capitalize_sentences", if settings.capitalize_sentences { "on" } else { "off" }).map_err(err)?;
@@ -837,11 +859,8 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
             return Ok(());
         }
     }
-    let (_, _, popup_failed) = reload(&app, &store)?;
-    if popup_failed {
-        return Err("popup_hotkey_unavailable".into());
-    }
-    Ok(())
+    let (_, _, failed) = reload(&app, &store)?;
+    failed.map_or(Ok(()), |code| Err(code.into()))
 }
 
 /// "Run as administrator" without a UAC prompt at every start: a Task Scheduler task with the highest
@@ -1454,11 +1473,13 @@ fn set_no_expand(state: State<AppState>, on: bool) {
 }
 
 /// A shortcut field starts/stops listening: global hotkeys off/on so it can record any combination.
+/// When it stops, a shortcut of the Settings that another program already uses comes back as an error.
 #[tauri::command]
 fn set_recording_hotkey(app: AppHandle, state: State<AppState>, on: bool) -> Res<()> {
     state.recording.store(on, Relaxed);
     let store = state.store.lock().unwrap();
-    reload(&app, &store).map(drop)
+    let (_, _, failed) = reload(&app, &store)?;
+    failed.map_or(Ok(()), |code| Err(code.into()))
 }
 
 #[tauri::command]
@@ -1725,23 +1746,17 @@ fn watch_clipboard(app: AppHandle) {
 
 // ---------- updates (GitHub Releases) ----------
 
-/// Newer version found at start, shown as a button in the toolbar.
+/// Newer version found, shown in the toolbar and in Settings.
 static UPDATE: Mutex<Option<String>> = Mutex::new(None);
 
-async fn check_update(app: AppHandle) {
+/// Looks for a newer version on GitHub: at start, every few hours (Phrase X stays open for days) and from Settings.
+#[tauri::command]
+async fn update_check(app: AppHandle) -> Res<Option<String>> {
     use tauri_plugin_updater::UpdaterExt;
-    let found = match app.updater() {
-        Ok(u) => u.check().await,
-        Err(e) => Err(e),
-    };
-    match found {
-        Ok(Some(update)) => {
-            *UPDATE.lock().unwrap() = Some(update.version.clone());
-            let _ = app.emit("update-available", update.version);
-        }
-        Ok(None) => {}
-        Err(_) => {} // offline or no release yet: try again next start
-    }
+    let found = app.updater().map_err(err)?.check().await.map_err(|_| "update_check_failed")?.map(|u| u.version);
+    *UPDATE.lock().unwrap() = found.clone();
+    let _ = app.emit("update-available", &found);
+    Ok(found)
 }
 
 #[tauri::command]
@@ -1937,6 +1952,8 @@ fn main() {
                         show_popup(app, "phrases");
                     } else if Some(shortcut.id()) == *state.clip_hotkey.lock().unwrap() {
                         show_popup(app, "clips");
+                    } else if let Some(area) = state.shot_hotkeys.lock().unwrap().get(&shortcut.id()).copied() {
+                        std::thread::spawn(move || phrasex_listener::screenshot(area));
                     } else if let Some(ids) = state.hotkeys.lock().unwrap().get(&shortcut.id()).cloned() {
                         match ids[..] {
                             [] => {} // folder shortcut on a folder with no enabled phrases
@@ -1955,6 +1972,7 @@ fn main() {
             hotkeys: Mutex::new(HashMap::new()),
             popup_hotkey: Mutex::new(None),
             clip_hotkey: Mutex::new(None),
+            shot_hotkeys: Mutex::new(HashMap::new()),
             form: Mutex::new(None),
             choice: Mutex::new(None),
             main_window: AtomicIsize::new(0),
@@ -1967,7 +1985,7 @@ fn main() {
             settings, save_settings, running_apps, popup_insert, popup_hide, form_pending, form_submit,
             clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, choice_reveal, export_data, import_data, open_backups, install_autocorrect,
             trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, set_no_expand, set_recording_hotkey,
-            sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_install, permission_missing, ask_permission
+            sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_check, update_install, permission_missing, ask_permission
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2026,7 +2044,10 @@ fn main() {
             let syncer = app.handle().clone();
             std::thread::spawn(move || sync_loop(syncer));
             let updater = app.handle().clone();
-            tauri::async_runtime::spawn(async move { check_update(updater).await });
+            std::thread::spawn(move || loop {
+                let _ = tauri::async_runtime::block_on(update_check(updater.clone())); // offline: next time
+                std::thread::sleep(Duration::from_secs(6 * 3600));
+            });
 
             if !minimized {
                 show_main(app.handle());
