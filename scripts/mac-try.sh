@@ -535,6 +535,7 @@ before=$(in_history)
 printf text | pbcopy
 press 'key code 18 using {control down, option down}' 2
 check "screenshot of the whole screen" yes "$(picture)"
+sleep 1 # Phrase X looks at the clipboard every 0.4 s
 printf text | pbcopy
 press 'key code 19 using {control down, option down}' 3
 shot selecting-area

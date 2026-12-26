@@ -1712,6 +1712,7 @@ fn run_engine(app: AppHandle, keys: mpsc::Receiver<Key>) {
 /// Polls the clipboard sequence number and stores what the user copies (when history is on).
 fn watch_clipboard(app: AppHandle) {
     let mut seen = phrasex_listener::clipboard_sequence();
+    let mut empty = 0;
     loop {
         std::thread::sleep(Duration::from_millis(400));
         if phrasex_listener::needs_restart() {
@@ -1726,7 +1727,7 @@ fn watch_clipboard(app: AppHandle) {
         if seq == seen {
             continue;
         }
-        seen = seq;
+        let before = std::mem::replace(&mut seen, seq);
         let state = app.state::<AppState>();
         let enabled = state.store.lock().unwrap().setting("clip_history").ok().flatten().as_deref() != Some("off");
         if !enabled {
@@ -1740,7 +1741,13 @@ fn watch_clipboard(app: AppHandle) {
             // dedup key in the text column; the control character keeps it apart from any copied text
             let key = format!("{}img:{}", char::from(1u8), hash[..8].iter().map(|b| format!("{b:02x}")).collect::<String>());
             let _ = state.store.lock().unwrap().add_image_clip(&key, &png);
+        } else if empty < 3 {
+            // a Mac's screenshot announces itself a moment before the picture is there: look again
+            empty += 1;
+            seen = before;
+            continue;
         }
+        empty = 0;
     }
 }
 
