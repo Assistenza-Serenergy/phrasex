@@ -11,3 +11,16 @@ mod win;
 pub use mac::*;
 #[cfg(windows)]
 pub use win::*;
+
+/// Left, top, width and height of a window: points on a Mac, pixels on Windows.
+pub type Frame = [i32; 4];
+
+/// A window of another app, as the user knows it.
+pub struct OpenWindow {
+    pub window: Window,
+    /// "" on Windows, where the title already says it.
+    pub app: String,
+    pub title: String,
+    /// PNG
+    pub icon: Option<Vec<u8>>,
+}

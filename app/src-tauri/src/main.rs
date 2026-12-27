@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod cloud;
+mod split;
 
 use phrasex_engine::macros::{self, Action, Context, DateTime, Field, FieldKind};
 use phrasex_engine::{Case, Engine, Key, Mode, Options, Snippet};
@@ -32,6 +33,8 @@ struct AppState {
     clip_hotkey: Mutex<Option<u32>>,
     /// Screenshot shortcuts: id -> true to select an area, false for the whole screen.
     shot_hotkeys: Mutex<HashMap<u32, bool>>,
+    /// Windows side by side.
+    split_hotkey: Mutex<Option<u32>>,
     form: Mutex<Option<PendingForm>>,
     /// Phrases waiting for the user's pick in the chooser (shared trigger or hotkey).
     choice: Mutex<Option<Choice>>,
@@ -159,6 +162,9 @@ struct Settings {
     shot_area_hotkey: String,
     #[serde(default)]
     shot_full_hotkey: String,
+    /// Windows side by side: as above.
+    #[serde(default)]
+    split_hotkey: String,
     fix_double_caps: bool,
     capitalize_sentences: bool,
     /// Order of the phrases in the popup and in the menus: "uses" (most used first), "name" (A-Z) or "tree" (as in the library).
@@ -239,6 +245,7 @@ fn load_settings(app: &AppHandle, store: &Store) -> Settings {
         clip_hotkey: or(get("clip_hotkey"), DEFAULT_CLIP_HOTKEY),
         shot_area_hotkey: get("shot_area_hotkey"),
         shot_full_hotkey: get("shot_full_hotkey"),
+        split_hotkey: get("split_hotkey"),
         clip_history: get("clip_history") != "off",
         fix_double_caps: get("fix_double_caps") != "off",
         capitalize_sentences: get("capitalize_sentences") == "on",
@@ -310,8 +317,9 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
         .filter(|(hk, _)| !hk.is_empty())
         .filter_map(|(hk, area)| Some((register(hk, "shot_hotkey_unavailable")?, area)))
         .collect();
+    *state.split_hotkey.lock().unwrap() = if settings.split_hotkey.is_empty() { None } else { register(&settings.split_hotkey, "split_hotkey_unavailable") };
     let in_settings = |id: u32| {
-        Some(id) == *state.popup_hotkey.lock().unwrap() || Some(id) == *state.clip_hotkey.lock().unwrap() || state.shot_hotkeys.lock().unwrap().contains_key(&id)
+        [&state.popup_hotkey, &state.clip_hotkey, &state.split_hotkey].iter().any(|h| *h.lock().unwrap() == Some(id)) || state.shot_hotkeys.lock().unwrap().contains_key(&id)
     };
     let mut map: HashMap<u32, Vec<i64>> = HashMap::new();
     let mut failed = Vec::new();
@@ -808,8 +816,12 @@ fn settings(app: AppHandle, state: State<AppState>) -> Settings {
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<()> {
     let bad = |hk: &str| hk.parse::<Shortcut>().is_err();
-    let shots = [("shot_area_hotkey", settings.shot_area_hotkey.trim()), ("shot_full_hotkey", settings.shot_full_hotkey.trim())];
-    if bad(&settings.popup_hotkey) || bad(&settings.clip_hotkey) || shots.iter().any(|(_, hk)| !hk.is_empty() && bad(hk)) {
+    let optional = [
+        ("shot_area_hotkey", settings.shot_area_hotkey.trim()),
+        ("shot_full_hotkey", settings.shot_full_hotkey.trim()),
+        ("split_hotkey", settings.split_hotkey.trim()),
+    ];
+    if bad(&settings.popup_hotkey) || bad(&settings.clip_hotkey) || optional.iter().any(|(_, hk)| !hk.is_empty() && bad(hk)) {
         return Err("invalid_hotkey".into());
     }
     let store = state.store.lock().unwrap();
@@ -821,7 +833,7 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     store.set_setting("lang", &settings.lang).map_err(err)?;
     store.set_setting("popup_hotkey", settings.popup_hotkey.trim()).map_err(err)?;
     store.set_setting("clip_hotkey", settings.clip_hotkey.trim()).map_err(err)?;
-    for (key, hk) in shots {
+    for (key, hk) in optional {
         store.set_setting(key, hk).map_err(err)?;
     }
     store.set_setting("clip_history", if settings.clip_history { "on" } else { "off" }).map_err(err)?;
@@ -1407,6 +1419,7 @@ fn popup_hide(app: AppHandle, state: State<AppState>) {
         let _ = w.hide();
     }
     state.choice.lock().unwrap().take(); // closing the chooser = cancel
+    split::closed();
 }
 
 /// Several phrases share what was typed (or pressed): ask which one, next to the caret.
@@ -1422,7 +1435,7 @@ fn offer_choice(app: &AppHandle, choice: Choice) {
         std::thread::sleep(Duration::from_millis(400));
         let hidden = app.get_webview_window("popup").is_some_and(|w| !w.is_visible().unwrap_or(true));
         if hidden && app.state::<AppState>().choice.lock().unwrap().is_some() {
-            reveal_popup(&app, true, 440.0, 330.0);
+            reveal_popup(&app, Place::Caret, 440.0, 330.0);
         }
     });
 }
@@ -1431,7 +1444,7 @@ fn offer_choice(app: &AppHandle, choice: Choice) {
 #[tauri::command]
 fn choice_reveal(app: AppHandle, state: State<AppState>, height: f64) {
     if state.choice.lock().unwrap().is_some() {
-        reveal_popup(&app, true, 440.0, height.clamp(80.0, 640.0));
+        reveal_popup(&app, Place::Caret, 440.0, height.clamp(80.0, 640.0));
     }
 }
 
@@ -1899,12 +1912,24 @@ fn menu_bar(app: &AppHandle, lang: &str) -> tauri::Result<()> {
 /// Opens the search popup ("phrases" or "clips") next to the mouse, inside the current monitor.
 fn show_popup(app: &AppHandle, mode: &str) {
     let _ = app.emit_to("popup", "popup-show", serde_json::json!({ "mode": mode, "ids": [] })); // repaint before it shows
-    reveal_popup(app, false, 460.0, 440.0);
+    reveal_popup(app, Place::Mouse, 460.0, 440.0);
 }
 
-/// Sizes and places the popup (the chooser at the caret, the search popup at the mouse) and shows it.
-fn reveal_popup(app: &AppHandle, choosing: bool, lw: f64, lh: f64) {
+/// Where the popup opens: the chooser at the caret, the search at the mouse, the open windows in the middle of a screen.
+#[derive(PartialEq)]
+enum Place {
+    Caret,
+    Mouse,
+    Middle(phrasex_listener::Frame),
+}
+
+/// Sizes and places the popup and shows it.
+fn reveal_popup(app: &AppHandle, place: Place, lw: f64, lh: f64) {
     let Some(w) = app.get_webview_window("popup") else { return };
+    let choosing = place == Place::Caret;
+    if !matches!(place, Place::Middle(_)) {
+        split::closed(); // it shows something else now
+    }
     let (x, y) = if choosing { phrasex_listener::caret_pos() } else { None }.unwrap_or_else(phrasex_listener::cursor_pos);
     let _ = w.set_size(tauri::LogicalSize::new(lw, lh));
     // Windows places windows in physical pixels, a Mac in points
@@ -1919,12 +1944,18 @@ fn reveal_popup(app: &AppHandle, choosing: bool, lw: f64, lh: f64) {
             px = px.clamp(left, left + wide - width);
             py = py.clamp(top, top + high - height - 48);
         }
+        if let Place::Middle([ax, ay, aw, ah]) = place {
+            if ax >= left && ax < left + wide && ay >= top && ay < top + high {
+                let scale = if mac { 1.0 } else { m.scale_factor() }; // of that screen: the popup takes it on arriving
+                (px, py) = (ax + (aw - (lw * scale) as i32) / 2, ay + (ah - (lh * scale) as i32) / 2);
+            }
+        }
     }
     let _ = if mac { w.set_position(LogicalPosition::new(px, py)) } else { w.set_position(PhysicalPosition::new(px, py)) };
     #[cfg(windows)]
     if let Some(hwnd) = handle_of(&w) {
         phrasex_listener::no_transitions(hwnd); // no Windows fade-in: there at once
-        if choosing {
+        if place != Place::Mouse {
             let _ = w.show();
             phrasex_listener::force_foreground(hwnd); // the user is typing in another app
         }
@@ -1973,6 +2004,8 @@ fn main() {
                         show_popup(app, "clips");
                     } else if let Some(area) = state.shot_hotkeys.lock().unwrap().get(&shortcut.id()).copied() {
                         std::thread::spawn(move || phrasex_listener::screenshot(area));
+                    } else if Some(shortcut.id()) == *state.split_hotkey.lock().unwrap() {
+                        split::pressed(app);
                     } else if let Some(ids) = state.hotkeys.lock().unwrap().get(&shortcut.id()).cloned() {
                         match ids[..] {
                             [] => {} // folder shortcut on a folder with no enabled phrases
@@ -1992,6 +2025,7 @@ fn main() {
             popup_hotkey: Mutex::new(None),
             clip_hotkey: Mutex::new(None),
             shot_hotkeys: Mutex::new(HashMap::new()),
+            split_hotkey: Mutex::new(None),
             form: Mutex::new(None),
             choice: Mutex::new(None),
             main_window: AtomicIsize::new(0),
@@ -2001,7 +2035,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             library, save_entry, delete_entry, add_folder, rename_folder, set_folder_hotkey, reorder_entries, sort_folder, paste_items, set_folder_color, apply_folder_color, move_folder, delete_folder, set_paused,
-            settings, save_settings, running_apps, popup_insert, popup_hide, form_pending, form_submit,
+            settings, save_settings, running_apps, popup_insert, popup_hide, split::split_reveal, split::split_apply, form_pending, form_submit,
             clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, choice_reveal, export_data, import_data, open_backups, install_autocorrect,
             trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, set_no_expand, set_recording_hotkey,
             sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_check, update_install, permission_missing, ask_permission

@@ -525,7 +525,7 @@ until_text "by the way"
 [ "$got" = "by the way" ] && say "OK      permission given again from its button" ||
   say "SKIPPED permission given again from its button, at once: only a real switch can tell"
 stop
-sql "INSERT OR REPLACE INTO setting VALUES ('shot_full_hotkey', 'Ctrl+Alt+1'), ('shot_area_hotkey', 'Ctrl+Alt+2')"
+sql "INSERT OR REPLACE INTO setting VALUES ('shot_full_hotkey', 'Ctrl+Alt+1'), ('shot_area_hotkey', 'Ctrl+Alt+2'), ('split_hotkey', 'Ctrl+Alt+3')"
 open "$app"
 sleep 5
 # the screenshots: a picture has to take the place of the text in the clipboard
@@ -548,6 +548,31 @@ check "both screenshots in the clipboard history" $((before + 2)) "$(in_history)
 press 'key code 53'
 edit
 types "permission given again, at the next start" "btw" "by the way"
+
+# two documents side by side, then back as they were
+where() { events 'get {position, size} of windows of process "TextEdit"' | tr -d ' '; }
+halves() { # same height, same width, one ends where the other starts
+  where | awk -F, 'NF == 8 && $2 == $4 && $6 == $8 && ($1 + $5 == $3 || $3 + $7 == $1) && ($5 - $7) ^ 2 <= 1 { print "yes" }'
+}
+split() { press 'key code 20 using {control down, option down}' 3; }
+echo seconda > "$HOME/seconda.txt"
+open -a TextEdit "$HOME/seconda.txt"
+sleep 4
+before=$(where)
+split
+shot split-panel
+press 'key code 36' 3
+shot split
+check "two windows side by side" yes "$(halves)" || say "        $(where)"
+types "typing in the first of the two" "btw" "by the way"
+split
+check "the windows back where they were" "$before" "$(where)"
+split
+press 'key code 53' 2
+check "nothing moves when the panel is closed" "$before" "$(where)"
+close
+close
+edit
 
 # last, because on these Macs it can block TextEdit for minutes
 full() {

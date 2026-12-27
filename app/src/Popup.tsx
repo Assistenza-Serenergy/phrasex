@@ -2,14 +2,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { api, type Clip, type Entry, type Folder, type Lang, type Settings } from "./api";
+import { api, type Clip, type Entry, type Folder, type Lang, type OpenWindow, type Settings } from "./api";
 import { resolveLang, translator } from "./i18n";
 import { PhraseFill } from "./icons";
+import { Split } from "./Split";
 import { applyTheme } from "./theme";
 
 type Item = Entry & { folder: string };
-/** phrases/clips = search popup; choose = several phrases share what was typed, pick one. */
-type Mode = "phrases" | "clips" | "choose";
+/** phrases/clips = search popup; choose = several phrases share what was typed, pick one; split = windows side by side. */
+type Mode = "phrases" | "clips" | "choose" | "split";
 
 /** Position of each phrase as shown in the library: folder by folder (subfolders first), top-level phrases last. */
 function treeOrder(folders: Folder[], entries: Entry[]) {
@@ -47,6 +48,7 @@ export function Popup() {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const [chooseIds, setChooseIds] = useState<number[]>([]);
+  const [open, setOpen] = useState<{ windows: OpenWindow[]; time: number }>({ windows: [], time: 0 });
   const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -96,9 +98,14 @@ export function Popup() {
 
   useEffect(() => {
     void refresh();
-    const unShow = listen<{ mode: Mode; ids: number[] }>("popup-show", ({ payload }) =>
-      void show(payload.mode === "clips" || payload.mode === "choose" ? payload.mode : "phrases", payload.ids ?? []),
-    );
+    const unShow = listen<{ mode: Mode; ids: number[]; windows?: OpenWindow[] }>("popup-show", ({ payload }) => {
+      if (payload.mode === "split") {
+        void refresh(); // language and theme for the next time
+        setMode("split");
+        return setOpen((o) => ({ windows: payload.windows ?? [], time: o.time + 1 }));
+      }
+      void show(payload.mode === "clips" || payload.mode === "choose" ? payload.mode : "phrases", payload.ids ?? []);
+    });
     const unFocus = getCurrentWebviewWindow().onFocusChanged(({ payload: focused }) => {
       if (!focused) void api.popupHide();
       else document.querySelector<HTMLElement>(".chooser, .popup-search")?.focus(); // drawn while hidden: take the keys now
@@ -125,7 +132,7 @@ export function Popup() {
   }, [clips, query]);
 
   // the chooser and the search view are different elements: focus the right one after it renders
-  useEffect(() => (mode === "choose" ? rootRef.current : inputRef.current)?.focus(), [mode, chooseIds]);
+  useEffect(() => (mode === "choose" ? rootRef.current : mode === "split" ? null : inputRef.current)?.focus(), [mode, chooseIds]);
 
   const chosen = useMemo(() => items.filter((e) => chooseIds.includes(e.id)), [chooseIds, items]); // in the items' order
   const count = mode === "phrases" ? phraseResults.length : mode === "clips" ? clipResults.length : chosen.length;
@@ -154,6 +161,8 @@ export function Popup() {
     await api.clipDelete(id);
     setClips((c) => c.filter((x) => x.id !== id));
   }
+
+  if (mode === "split") return <Split key={open.time} t={t} windows={open.windows} />; // a new one each time it opens
 
   if (mode === "choose") {
     const sel = chosen[current];

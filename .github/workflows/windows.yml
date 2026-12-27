@@ -45,6 +45,9 @@ jobs:
       # link.exe of Visual Studio, not the one of Git Bash
       - run: cargo test --workspace --release
         shell: pwsh
+      - name: Windows side by side, with real ones
+        shell: pwsh
+        run: cargo test -p phrasex-listener --release -- --ignored
       - name: Installer
         shell: pwsh
         working-directory: app

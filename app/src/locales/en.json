@@ -215,5 +215,17 @@
   "updateLatest": "You already have the latest version.",
   "updateCheck": "Check for updates",
   "updateChecking": "Checking…",
-  "errUpdateCheck": "Check failed: verify the connection and try again."
+  "errUpdateCheck": "Check failed: verify the connection and try again.",
+  "splitHotkey": "Put 2 or 3 windows side by side",
+  "splitHint": "Pick which of the open windows go next to each other. Press the shortcut again to put them back.",
+  "splitTitle": "Windows side by side",
+  "splitKeys": "1-9 pick · Enter arrange · Esc cancel",
+  "splitKeysThree": "Tab change layout · Enter arrange · Esc cancel",
+  "splitGo": "Arrange",
+  "splitFew": "At least two windows must be open on this desktop.",
+  "splitColumns": "Next to each other",
+  "splitBig": "A large one and two small ones",
+  "splitRefused": "Can't be moved: {names}.",
+  "splitRefusedAdmin": "Can't be moved: {names}. If it runs as administrator, run Phrase X that way too.",
+  "errSplitHotkeyUnavailable": "Saved, but the shortcut for the windows side by side is already in use."
 }

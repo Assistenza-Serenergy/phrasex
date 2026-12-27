@@ -86,6 +86,12 @@ Mac, and each must be able to do everything, the other system's version included
 - Screenshots: two shortcuts in Settings > Generale (`shot_area_hotkey`, `shot_full_hotkey`, "" = off, local to each computer);
   the picture goes to the clipboard, so also to its history. Windows: `ms-screenclip:` (Snipping Tool) for an area, GDI for the
   whole screen. Mac: Phrase X presses macOS's own Cmd+Ctrl+Shift+4 / 3, because `screencapture` would need one more permission.
+- Windows side by side (`split_hotkey`, "" = off, local to each computer): the shortcut opens the popup in its "split" mode
+  (`Split.tsx`) with the open windows, last used first and two already picked; 2 or 3 share the screen of the window in use.
+  Pressed again it puts them back, if they are still where it left them and one of them is in front. `split.rs` decides, `mac_split.rs`
+  and `win_split.rs` list and move. Ours are left out: on a Mac asking our own windows through accessibility runs on the wrong thread.
+  Mac: `activate` raises only the chosen window, `AXFrontmost` all those of its app, which would cover the one next to it.
+  Windows: 10 and 11 have invisible borders (`outer` / `seen`); an administrator's window is refused, and the panel says so.
 - Shortcut fields: all the global shortcuts are off while one has the focus, so in Settings it is left by itself when the keys
   are released (`leave`); before 0.3.4 a new shortcut seemed dead until the user clicked elsewhere.
 - Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; only "Aggiorna" in the

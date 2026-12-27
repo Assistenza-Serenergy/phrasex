@@ -233,6 +233,25 @@ select { cursor: pointer; }
 .chooser-path { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .chooser-bodies { display: grid; min-height: 0; overflow: auto; }
 .chooser-body { grid-area: 1 / 1; white-space: pre-wrap; font-size: 12.5px; line-height: 1.45; } /* the phrase, up to ~6 lines, then it scrolls */
+
+/* ---------- windows side by side ---------- */
+.split .popup-list { max-height: 294px; } /* 9 rows, one for each number, then it scrolls */
+.split-place { width: 20px; height: 20px; flex: none; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 50%; font: 600 11px/1 var(--font); }
+.split-place.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.split-icon { width: 20px; height: 20px; flex: none; }
+.split .popup-name { flex: 0 1 auto; }
+.split-window { flex: 1 10 0; min-width: 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.split-few { margin: 0; padding: 6px 14px 14px; color: var(--muted); }
+.split-layouts { flex: none; height: 92px; display: flex; justify-content: center; align-items: center; gap: 10px; margin: 0 10px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.split-layouts button { padding: 5px; border: 2px solid transparent; border-radius: 9px; background: none; }
+.split-layouts button.on { border-color: var(--accent); }
+.split-screen { width: 104px; height: 64px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; }
+.split-screen.big { grid-template: 1fr 1fr / 3fr 2fr; }
+.split-screen.big > :first-child { grid-row: span 2; }
+.split-screen > span { display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 4px; font: 600 12px/1 var(--font); }
+.split-screen > .on { border-style: solid; background: var(--selected); }
+.split-screen img { width: 20px; height: 20px; }
+.split-error { margin: 0; padding: 0 12px; color: var(--danger); font-size: 12.5px; }
 .shared-note { margin: -4px 0 0; font-size: 12px; }
 
 /* ---------- tree: drag & drop, context menu ---------- */

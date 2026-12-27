@@ -28,6 +28,10 @@ use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+#[path = "mac_split.rs"]
+mod split;
+pub use split::*;
+
 static TX: OnceLock<mpsc::Sender<Key>> = OnceLock::new();
 /// Process id of the app in front (kept up to date by a notification: reading it is free).
 static FRONT_PID: AtomicIsize = AtomicIsize::new(0);

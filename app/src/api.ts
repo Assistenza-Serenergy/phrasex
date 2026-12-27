@@ -28,6 +28,7 @@ export type Settings = {
   clipHotkey: string;
   shotAreaHotkey: string; // "" = off
   shotFullHotkey: string;
+  splitHotkey: string;
   fixDoubleCaps: boolean;
   capitalizeSentences: boolean;
   popupSort: "uses" | "name" | "tree";
@@ -36,6 +37,8 @@ export type Settings = {
 };
 export type SyncStatus = { configured: boolean; email: string; name: string; last: string; error: string; shareError: string };
 export type Clip = { id: number; text: string; image: string }; // image = data: URL of a copied picture
+/** An open window of another app. app = "" on Windows (the title says it); icon = data: URL, or "". */
+export type OpenWindow = { app: string; title: string; icon: string };
 export type TrashItem = { id: number; label: string; isFolder: boolean; deletedAt: string };
 export type FormField = {
   label: string;
@@ -82,6 +85,8 @@ export const api = {
   trashRestore: (id: number) => invoke<{ phrases: number; folders: number }>("trash_restore", { id }),
   choicePick: (id: number | null) => invoke<void>("choice_pick", { id }),
   choiceReveal: (height: number) => invoke<void>("choice_reveal", { height }),
+  splitReveal: (height: number) => invoke<void>("split_reveal", { height }),
+  splitApply: (picks: number[], big: boolean) => invoke<number[]>("split_apply", { picks, big }),
   undo: () => invoke<boolean>("undo"),
   setNoExpand: (on: boolean) => invoke<void>("set_no_expand", { on }),
   setRecordingHotkey: (on: boolean) => invoke<void>("set_recording_hotkey", { on }),

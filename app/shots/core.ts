@@ -20,7 +20,7 @@ const library = {
   ],
 };
 const settings = {
-  lang: "it", popupHotkey: "Ctrl+Space", clipHotkey: "Ctrl+Shift+V", shotAreaHotkey: "Ctrl+Shift+S", shotFullHotkey: "", autostart: true, runAsAdmin: false, excludedApps: ["keepass.exe"],
+  lang: "it", popupHotkey: "Ctrl+Space", clipHotkey: "Ctrl+Shift+V", shotAreaHotkey: "Ctrl+Shift+S", shotFullHotkey: "", splitHotkey: "Ctrl+Alt+D", autostart: true, runAsAdmin: false, excludedApps: ["keepass.exe"],
   clipHistory: true, fixDoubleCaps: true, capitalizeSentences: false, popupSort: "uses", theme: "system", shareWith: ["collega@x-holding.it"],
 };
 const answers: Record<string, unknown> = {
@@ -37,6 +37,7 @@ const answers: Record<string, unknown> = {
     { label: "Urgente", kind: "check", options: [], checkText: "sì" },
   ],
   permission_missing: q.has("mac"),
+  split_apply: q.has("refused") ? [1] : [],
   choice_pending: q.get("w") === "choose" ? [13, 14] : null,
 };
 export async function invoke<T>(cmd: string): Promise<T> {

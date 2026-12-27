@@ -20,6 +20,10 @@ use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+#[path = "win_split.rs"]
+mod split;
+pub use split::*;
+
 static TX: OnceLock<mpsc::Sender<Key>> = OnceLock::new();
 /// Last focused window that is not ours (except the main editor) and not the taskbar: where insertions go.
 static LAST_EXTERNAL: AtomicIsize = AtomicIsize::new(0);
@@ -717,15 +721,24 @@ fn screen_dib() -> Option<Vec<u8>> {
         let before = SelectObject(memory, bitmap);
         let copied = BitBlt(memory, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT) != 0;
         SelectObject(memory, before);
-        let mut info: BITMAPINFO = std::mem::zeroed();
-        info.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
-        let mut dib = vec![0u8; 40 + (w * h * 4) as usize];
-        let rows = GetDIBits(memory, bitmap, 0, h as u32, dib[40..].as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
+        let dib = dib_of(memory, bitmap, w, h);
         DeleteObject(bitmap);
         DeleteDC(memory);
         ReleaseDC(null_mut(), screen);
+        dib.filter(|_| copied)
+    }
+}
+
+/// The pixels of a bitmap as CF_DIB bytes (32 bits, bottom-up).
+unsafe fn dib_of(dc: windows_sys::Win32::Graphics::Gdi::HDC, bitmap: windows_sys::Win32::Graphics::Gdi::HBITMAP, w: i32, h: i32) -> Option<Vec<u8>> {
+    use windows_sys::Win32::Graphics::Gdi::*;
+    unsafe {
+        let mut info: BITMAPINFO = std::mem::zeroed();
+        info.bmiHeader = BITMAPINFOHEADER { biSize: 40, biWidth: w, biHeight: h, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB, ..std::mem::zeroed() };
+        let mut dib = vec![0u8; 40 + (w * h * 4) as usize];
+        let rows = GetDIBits(dc, bitmap, 0, h as u32, dib[40..].as_mut_ptr().cast(), &mut info, DIB_RGB_COLORS);
         std::ptr::copy_nonoverlapping((&raw const info.bmiHeader).cast::<u8>(), dib.as_mut_ptr(), 40);
-        (copied && rows == h).then_some(dib)
+        (rows == h).then_some(dib)
     }
 }
 

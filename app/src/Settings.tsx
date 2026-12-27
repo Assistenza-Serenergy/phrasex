@@ -312,6 +312,13 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
               </label>
             </div>
             <p className="muted">{t("shotHint")}</p>
+            <div className="row" title={t("splitHint")}>
+              <label className="field">
+                <span>{t("splitHotkey")}</span>
+                <HotkeyInput value={s.splitHotkey} placeholder={t("hotkeyHint")} leave onError={showError} onChange={(v) => setS({ ...s, splitHotkey: v })} />
+              </label>
+            </div>
+            <p className="muted">{t("splitHint")}</p>
             <label className="check">
               <input type="checkbox" checked={s.autostart} onChange={(e) => setS({ ...s, autostart: e.target.checked })} />
               {t("autostart")}
