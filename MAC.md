@@ -1,4 +1,4 @@
-# Phrase X 0.4.5: prove sul Mac prima di pubblicare
+# Phrase X 0.4.5: compilarla e provarla sul Mac prima di pubblicare
 
 Istruzioni per Claude Code sul Mac. Le novità dalla 0.4.3 alla 0.4.5 sono state scritte e provate sul PC Windows: sul Mac sono
 passati solo i test automatici, nessuno le ha ancora usate con tasti e finestre veri. La 0.4.5 si pubblica dopo queste prove.
@@ -11,14 +11,25 @@ Parla in italiano, in breve. Leggi prima `HANDOFF.md`: valgono le sue regole.
 - Password, permessi e portachiavi li conferma l'utente. Mai `scripts/mac-try.sh`, mai le prove sui Mac di GitHub.
 - Se una cosa non la puoi provare da solo (per esempio il tasto Fn vero), chiedi all'utente di premere, una prova alla volta.
 
-## 1. Installa la 0.4.5
-1. `git pull` nella cartella del progetto. Questo file è nel commit della 0.4.5: le azioni «Mac» e «Windows» di quel commit devono
-   essere finite bene (`gh run list --limit 4`).
-2. Scarica l'app dall'azione «Mac»: `gh run download <numero> --name phrasex-mac`. Non usarne una compilata sul Mac: non ha la firma
-   vera, quindi perderebbe il permesso e l'accesso Google.
-3. Chiudi Phrase X, copia `~/Library/Application Support/PhraseX` sulla Scrivania, sostituisci l'app e aprila. È normale che il
-   portachiavi chieda la password una volta.
-4. In Impostazioni > Aggiornamenti la versione deve essere 0.4.5 e le abbreviazioni devono funzionare senza ridare il permesso.
+## 1. Compila e installa la 0.4.5 su questo Mac
+L'utente vuole che Phrase X si possa compilare anche qui, senza aspettare ogni volta GitHub. Lo fa `sh scripts/mac-build.sh`.
+1. `git pull` nella cartella del progetto. Se mancano Xcode command line tools, Rust o Node 24, installali come dice `HANDOFF.md`.
+2. Lancia `sh scripts/mac-build.sh`. Servono tre file, che l'utente pensa siano già su questo Mac: il certificato (nel portachiavi con
+   il nome «Phrase X», oppure `~/.tauri/phrasex-mac.p12`), `app/src-tauri/google-oauth.json` e `app/src-tauri/firebase.json`. Se ne manca
+   uno lo script si ferma e dice quale.
+3. Se manca qualcosa, cercalo per nome (`mdfind -name phrasex-mac.p12`, `mdfind -name google-oauth.json`, `mdfind -name firebase.json`) e
+   copialo al suo posto. Non mostrare mai il contenuto e non metterli mai su GitHub, che è pubblico. Non creare un certificato nuovo:
+   macOS toglierebbe il permesso.
+4. Se non ci sono, di' all'utente quali mancano: sono sul PC Windows, in `%USERPROFILE%\.tauri` e in `app\src-tauri` del progetto, e li
+   deve passare lui, una volta sola. Intanto fai le prove con l'app dell'azione «Mac» di GitHub
+   (`gh run list --limit 4`, poi `gh run download <numero> --name phrasex-mac`), che è già firmata.
+5. Alla prima firma macOS chiede la password del Mac: la scrive l'utente e sceglie «Consenti sempre».
+6. Chiudi Phrase X, copia `~/Library/Application Support/PhraseX` sulla Scrivania, sostituisci l'app in Applicazioni con quella
+   compilata (lo script ne scrive il percorso alla fine) e aprila. È normale che il portachiavi chieda la password una volta.
+7. In Impostazioni > Aggiornamenti la versione deve essere 0.4.5, le abbreviazioni devono funzionare senza ridare il permesso e
+   l'accesso Google deve essere ancora attivo.
+
+Lo script è stato scritto sul PC Windows e non è mai stato lanciato su un Mac: se non va, correggilo.
 
 ## 2. Prove (per ognuna: OK, oppure cosa è successo)
 **Scorciatoie con un solo tasto**
@@ -55,13 +66,14 @@ Se l'app si chiude o si blocca:
 ## 3. Se qualcosa non va
 1. Correggi il codice. La versione resta 0.4.5, perché non è ancora pubblicata. Passano `cargo test --workspace` e, in `app`,
    `node node_modules/typescript/bin/tsc --noEmit`.
-2. Un solo commit con tutte le correzioni e push su `main`. Se hai imparato qualcosa di utile, aggiungilo a `HANDOFF.md`.
-3. Aspetta le azioni «Mac» e «Windows» di quel commit, installa l'app nuova e ripeti le prove andate male.
+2. Ricompila qui con `sh scripts/mac-build.sh`, installa e ripeti le prove andate male, finché vanno.
+3. Un solo commit con tutte le correzioni e push su `main`. Se hai imparato qualcosa di utile, aggiungilo a `HANDOFF.md`.
 
 ## 4. Quando è tutto a posto
 1. Cancella le frasi e i file di prova e la copia dei dati sulla Scrivania, rimetti le impostazioni com'erano.
 2. Di' all'utente com'è andata, in poche righe, e chiedi se pubblicare. Non pubblicare senza il suo sì.
-3. Con il suo sì, prima di qualsiasi altro push (la pubblicazione prende le app compilate per l'ultimo commit):
+3. Con il suo sì pubblica. L'app per tutti (Mac Intel e Apple, e Windows) la compila GitHub: le azioni «Mac» e «Windows» dell'ultimo
+   commit devono essere finite bene, e dopo quel commit non ci devono essere altri push.
 
        gh workflow run release.yml -f notes="- Ctrl+Z (Cmd+Z su Mac) annulla ogni modifica fatta in Phrase X, anche alle scorciatoie e alle impostazioni. Ctrl+Y (Cmd+Maiusc+Z) la rifà.
        - Windows: scorciatoie con Fn + una lettera sui portatili MSI.

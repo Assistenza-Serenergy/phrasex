@@ -44,12 +44,13 @@ Mac, and each must be able to do everything, the other system's version included
 - Always `git pull` before starting and commit + push when done: the other computer has only what is on GitHub.
 - GitHub builds both installers at every push (`.github/workflows/mac.yml`, `windows.yml`; artifacts `phrasex-mac`,
   `phrasex-windows`) and runs the tests on both systems, so the Mac can change, build and release the Windows version too.
-- No key has to be copied: the Google files, the certificate and the updater key are Actions secrets, and builds and releases are
-  made there. The originals stay on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
+- Releases are made on GitHub, where the Google files, the certificate and the updater key are Actions secrets. The originals are
+  on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
 - Setting up the Mac: Xcode command line tools, Rust (rustup), Node 24, `gh auth login -s workflow` (the user signs in; without
   that scope a push that touches the actions is refused), clone, `npm ci` in app/. Tests and typecheck as above, with the Mac's PATH.
-- To try the app on the Mac take it from the "Mac" action (`gh run download <run> --name phrasex-mac`): it has the real signature,
-  so the permission stays, and the Google sign-in. One built locally has neither.
+- To try the app on the Mac build it there with `sh scripts/mac-build.sh` (only for that Mac's processor). It needs the certificate and
+  the two Google files on the Mac, or the permission and the Google sign-in would be lost: it stops and says which one is missing.
+  Without them take the app from the "Mac" action (`gh run download <run> --name phrasex-mac`).
 - `win.rs` isn't compiled on a Mac, nor `mac.rs` on Windows: what they say is known only after the actions.
 - Never run `scripts/mac-try.sh` on the user's Mac: it writes in the permissions database and fills the app with its own phrases.
 
