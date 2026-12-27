@@ -152,6 +152,7 @@
   "errGoogleNotConfigured": "Google sign-in isn't available in this version.",
   "errGoogleTimeout": "Sign-in not completed: try again.",
   "errGoogleRelogin": "Sign-in expired: sign in with Google again.",
+  "errGoogleKeychain": "The computer didn't give Phrase X the saved Google sign-in. Press \"Sync now\" to try again.",
   "errGoogleLogin": "Google sign-in failed: try again.",
   "syncNoBrowser": "Browser didn't open?",
   "syncCopyLink": "Copy the sign-in link",

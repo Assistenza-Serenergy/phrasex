@@ -46,22 +46,39 @@ fn credential() -> Res<keyring::Entry> {
     keyring::Entry::new("Phrase X", "google-refresh-token").map_err(err)
 }
 
-/// The refresh token once read: `Some(None)` = there is none, or the user refused it.
-static REFRESH: Mutex<Option<Option<String>>> = Mutex::new(None);
+/// The refresh token once read, or why there is none: "google_signed_out", or "google_keychain" when the system didn't give
+/// it (the user refused, the screen was locked). Then the account stays: the token is still there.
+static REFRESH: Mutex<Option<Res<String>>> = Mutex::new(None);
 
 /// Read only once: to a Mac's Keychain every new version of Phrase X is another app, and each reading asks for the user's
 /// password. Writing it back makes the entry this version's own, so the question comes once, even without "Always allow".
-fn refresh_token() -> Option<String> {
+fn refresh_token() -> Res<String> {
     let mut kept = REFRESH.lock().unwrap(); // held during the question: who comes meanwhile waits, and doesn't ask another
     kept.get_or_insert_with(|| {
-        let entry = credential().ok()?;
-        let token = entry.get_password().ok().filter(|t| !t.is_empty())?;
+        let entry = credential()?;
+        let token = saved(entry.get_password())?;
         if cfg!(target_os = "macos") {
             let _ = entry.set_password(&token);
         }
-        Some(token)
+        Ok(token)
     })
     .clone()
+}
+
+fn saved(read: Result<String, keyring::Error>) -> Res<String> {
+    match read {
+        Ok(token) if !token.is_empty() => Ok(token),
+        Ok(_) | Err(keyring::Error::NoEntry) => Err("google_signed_out".into()),
+        Err(_) => Err("google_keychain".into()),
+    }
+}
+
+/// The user wants to sync now: if the system didn't give the token before, ask for it again.
+pub fn ask_again() {
+    let mut kept = REFRESH.lock().unwrap();
+    if matches!(&*kept, Some(Err(_))) {
+        *kept = None;
+    }
 }
 
 fn agent() -> Res<ureq::Agent> {
@@ -164,7 +181,7 @@ pub fn login(open_browser: impl Fn(&str)) -> Res<(String, String)> {
     }
     let refresh = tok.refresh_token.ok_or("google_no_refresh_token")?;
     credential()?.set_password(&refresh).map_err(err)?;
-    *REFRESH.lock().unwrap() = Some(Some(refresh));
+    *REFRESH.lock().unwrap() = Some(Ok(refresh));
     let id = tok.id_token.unwrap_or_default();
     Ok((email_from_id_token(&id).unwrap_or_default(), claim(&id, "name").unwrap_or_default()))
 }
@@ -242,7 +259,7 @@ fn reply(stream: &mut TcpStream, status: &str, body: &str) {
 /// Forgets the account on this PC (revokes the token at Google, best effort). The cloud copy stays.
 pub fn logout() {
     if let Ok(c) = credential() {
-        if let (Some(token), Ok(a)) = (refresh_token(), agent()) {
+        if let (Ok(token), Ok(a)) = (refresh_token(), agent()) {
             let _ = a.post("https://oauth2.googleapis.com/revoke").send_form(&[("token", token.as_str())]);
         }
         let gone = matches!(c.delete_credential(), Ok(()) | Err(keyring::Error::NoEntry));
@@ -260,7 +277,7 @@ fn access_token(a: &ureq::Agent) -> Res<String> {
 /// Fresh tokens from the stored refresh token (the id_token says who the user is).
 fn tokens(a: &ureq::Agent) -> Res<Token> {
     let (id, secret) = client()?;
-    let refresh = refresh_token().ok_or("google_signed_out")?;
+    let refresh = refresh_token()?;
     let form = [("client_id", id), ("client_secret", secret), ("refresh_token", refresh.as_str()), ("grant_type", "refresh_token")];
     match a.post(TOKEN_URL).send_form(&form) {
         Ok(r) => {
@@ -494,6 +511,14 @@ fn shares_from(rows: &[serde_json::Value], me: &str) -> Vec<Share> {
 mod tests {
     use super::*;
     use phrasex_store::sync::{SyncSnippet, EPOCH};
+
+    #[test]
+    fn a_keychain_that_does_not_answer_is_not_a_sign_out() {
+        assert_eq!(saved(Ok("token".into())), Ok("token".into()));
+        assert_eq!(saved(Ok(String::new())), Err("google_signed_out".into()));
+        assert_eq!(saved(Err(keyring::Error::NoEntry)), Err("google_signed_out".into()));
+        assert_eq!(saved(Err(keyring::Error::PlatformFailure("locked".into()))), Err("google_keychain".into()));
+    }
 
     fn snippet(uid: &str, at: &str) -> SyncSnippet {
         SyncSnippet {

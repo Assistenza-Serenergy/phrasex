@@ -119,7 +119,7 @@ Mac, and each must be able to do everything, the other system's version included
   key arrives: `permission_missing` tells the two apart. Without it a bar under the toolbar says what to do ("Dai il
   permesso" opens the right page). On 27.3 the menu bar shows a mark while Phrase X runs; the live activity can be turned
   off there, with the i next to its name. GitHub's Macs stop at 27.0.1: the 27.3 steps come from Apple's guide
-  (support.apple.com/149699) and other apps, not tried here.
+  (support.apple.com/149699) and other apps, not tried here. The user's Mac went from 27.2 to 27.3.1: the permission stayed.
 - `mac.rs`: event tap, own keys tagged as on Windows, terminals typed. Popup and form are non-activating panels
   (`make_panel`), so the user's app stays the active one. In the Dock only while the main window is open.
 - Learnt on GitHub's Macs: when another program sends a key, the text inside the event has the Shift and Option of the key
@@ -134,10 +134,13 @@ Mac, and each must be able to do everything, the other system's version included
 - The user's keys wait from the first erased letter to the end of the phrase (`HoldKeys` in `deliver`): the letter typed right after an abbreviation
   reached the app before the abbreviation was erased. When the permission is deleted while the app runs, that process never sees it
   given back: `needs_restart` makes the app start again. Tried by hand on macOS 27.2 with the Italian keyboard.
-- Known limit: two abbreviations typed one right after the other at machine speed can mix letters (fine with a pause between them).
-  Idea, not tried: at the hit, once the keys are held, take the letters already queued, erase them too and type them after the phrase.
+- The letters that got to the app before `HoldKeys` started (busy Mac, very fast typing) were erased instead of the abbreviation.
+  Since 0.3.5 `run_engine` takes them from the queue (`typed_after`), erases them too and puts them ahead of the held ones
+  (`hold_again`). If the caret has moved meanwhile the phrase doesn't go in. An abbreviation among those letters stays as it is.
 - Keychain: our certificate isn't Apple's, so every build is another app to it (partition list = cdhash) and each reading asks for the
   Mac's password. `refresh_token` reads once and writes back, which makes the entry that build's own: one question per update.
+  No answer (refused, screen locked) is "google_keychain": the account stays and "Sincronizza ora" asks again. Before 0.3.5 it
+  signed the user out, for example when a new version was installed behind a locked screen; now the sync waits for the unlock.
 - GitHub's Macs are not like real ones: with less than 4 processors macOS 27 (up to 27.2) draws every web page empty, Safari's
   too (WebKit bug 323881; the trial sets `WebKit2GPUProcessForDOMRendering`); macOS 26 there takes minutes for the first window
   of each app; the screen of the one with macOS 27 is small, so the buttons of the toolbar show only their icon.

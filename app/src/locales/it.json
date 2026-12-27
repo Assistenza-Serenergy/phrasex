@@ -152,6 +152,7 @@
   "errGoogleNotConfigured": "Accesso con Google non disponibile in questa versione.",
   "errGoogleTimeout": "Accesso non completato: riprova.",
   "errGoogleRelogin": "Accesso scaduto: accedi di nuovo con Google.",
+  "errGoogleKeychain": "Il computer non ha dato a Phrase X l'accesso a Google salvato. Premi «Sincronizza ora» per riprovare.",
   "errGoogleLogin": "Accesso a Google non riuscito: riprova.",
   "syncNoBrowser": "Il browser non si è aperto?",
   "syncCopyLink": "Copia il link di accesso",

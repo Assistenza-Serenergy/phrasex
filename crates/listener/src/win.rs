@@ -679,6 +679,17 @@ impl HoldKeys {
 
 pub fn release_keys() {}
 
+pub fn hold_again(_text: &str) {}
+
+pub fn keys_held() -> bool {
+    false
+}
+
+/// Windows gives the saved sign-in without asking anything, so it doesn't matter there.
+pub fn screen_locked() -> bool {
+    false
+}
+
 pub fn needs_restart() -> bool {
     false
 }

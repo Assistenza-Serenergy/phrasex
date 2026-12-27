@@ -38,6 +38,20 @@ impl Snippet {
     }
 }
 
+/// What the user typed after an abbreviation, before its phrase could start. None: the caret has moved or the abbreviation
+/// was touched, so the phrase must not go in (it would erase something else).
+pub fn typed_after(keys: impl IntoIterator<Item = Key>) -> Option<String> {
+    let mut text = String::new();
+    for key in keys {
+        match key {
+            Key::Char(c) => text.push(c),
+            Key::Backspace => _ = text.pop()?,
+            Key::Reset => return None,
+        }
+    }
+    Some(text)
+}
+
 /// What the injector must do: erase `backspaces` characters, then type `text`.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Expansion {
@@ -331,6 +345,19 @@ mod tests {
         let mut e = Engine::new(vec![Snippet { id: 1, ..Snippet::immediate("eee", "a") }, snip(2, "eee", "b")]);
         let x = "eee".chars().fold(None, |_, c| e.feed(Key::Char(c))).unwrap();
         assert_eq!((x.ids, x.suffix.as_str(), x.backspaces), (vec![1, 2], "", 3));
+    }
+
+    #[test]
+    fn letters_typed_before_the_phrase_starts() {
+        let after = |s: &str| typed_after(s.chars().map(|c| match c {
+            '<' => Key::Backspace,
+            '|' => Key::Reset,
+            c => Key::Char(c),
+        }));
+        assert_eq!(after("").as_deref(), Some(""));
+        assert_eq!(after(" fx<ì").as_deref(), Some(" fì"));
+        assert_eq!(after("a<<"), None, "the abbreviation itself was erased");
+        assert_eq!(after(" f|"), None, "the caret is elsewhere");
     }
 
     #[test]

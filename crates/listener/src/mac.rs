@@ -14,7 +14,7 @@ use objc2::{define_class, msg_send, sel, AnyThread, ClassType, DefinedClass, Mai
 use objc2_app_kit::*;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{
-    kCFBooleanFalse, kCFBooleanTrue, kCFRunLoopDefaultMode, CFData, CFDictionary, CFMachPort, CFNotificationCenter, CFNotificationSuspensionBehavior, CFRetained,
+    kCFBooleanFalse, kCFBooleanTrue, kCFRunLoopDefaultMode, CFBoolean, CFData, CFDictionary, CFMachPort, CFNotificationCenter, CFNotificationSuspensionBehavior, CFRetained,
     CFRunLoop, CFString, CFType, CGRect, ConcreteType,
 };
 use objc2_core_graphics::*;
@@ -80,12 +80,35 @@ impl Drop for HoldKeys {
 }
 
 /// Keeps a key for later if a phrase is going in. Returns whether it did.
-fn hold(key: &CGEvent) -> bool {
-    let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
+fn hold(held: &mut Option<Vec<Held>>, key: &CGEvent) -> bool {
     let Some(keys) = held.as_mut() else { return false };
     let Some(copy) = CGEvent::new_copy(Some(key)) else { return false };
     keys.push(Held(copy));
     true
+}
+
+/// Puts letters that got to the app just before the wait ahead of the held ones: the caller erases them, and they are typed
+/// again after the phrase.
+pub fn hold_again(text: &str) {
+    let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
+    let Some(keys) = held.as_mut() else { return };
+    let mut again = Vec::new();
+    for c in text.chars() {
+        for down in [true, false] {
+            let Some(e) = CGEvent::new_keyboard_event(None, 0, down) else { continue };
+            CGEvent::set_flags(Some(&e), CGEventFlags::empty());
+            let mut units = [0; 2];
+            let units = c.encode_utf16(&mut units);
+            unsafe { CGEvent::keyboard_set_unicode_string(Some(&e), units.len() as _, units.as_ptr()) };
+            again.push(Held(e));
+        }
+    }
+    keys.splice(0..0, again);
+}
+
+/// Whether some keys are waiting.
+pub fn keys_held() -> bool {
+    HELD.lock().unwrap_or_else(|p| p.into_inner()).as_ref().is_some_and(|keys| !keys.is_empty())
 }
 
 /// Types the held keys, in order. The lock is kept meanwhile, so a key pressed now can't overtake them. With our tag, so an
@@ -188,6 +211,16 @@ pub fn ask_permission(app_id: &str) {
     }
 }
 
+/// Whether the screen is locked: the user can't answer a question of the system.
+pub fn screen_locked() -> bool {
+    autoreleasepool(|_| {
+        let Some(session) = CGSessionCopyCurrentDictionary() else { return false };
+        // SAFETY: the keys of this dictionary are strings.
+        let session = unsafe { session.cast_unchecked::<CFString, CFType>() };
+        session.get(&CFString::from_str("CGSSessionScreenIsLocked")).is_some_and(|v| v.downcast_ref::<CFBoolean>().is_some_and(|b| b.as_bool()))
+    })
+}
+
 /// Starts following the focus and the keys. Call it on the main thread.
 pub fn start() -> Result<mpsc::Receiver<Key>, String> {
     let (tx, rx) = mpsc::channel();
@@ -259,7 +292,9 @@ unsafe extern "C-unwind" fn on_event(_: CGEventTapProxy, kind: CGEventType, even
         send(Key::Reset); // a click usually moves the caret
         return pass;
     }
-    if hold(key) {
+    // Locked until the key is sent: when HoldKeys::start returns, every key that got past it is already in the channel.
+    let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
+    if hold(&mut held, key) {
         ACCENT.store(0, Relaxed);
         return null_mut(); // typed again by release_keys
     }
@@ -279,6 +314,7 @@ unsafe extern "C-unwind" fn on_event(_: CGEventTapProxy, kind: CGEventType, even
         }
     }
     keys.into_iter().for_each(send);
+    drop(held);
     pass
 }
 
@@ -1009,13 +1045,25 @@ mod tests {
     #[test]
     fn keys_wait_only_while_a_phrase_goes_in() {
         let key = CGEvent::new_keyboard_event(None, 0, true).unwrap();
-        assert!(!hold(&key), "nothing is going in");
+        let hold = || super::hold(&mut HELD.lock().unwrap(), &key);
+        assert!(!hold(), "nothing is going in");
+        hold_again("a");
+        assert!(!keys_held(), "nowhere to wait");
         let guard = HoldKeys::start();
-        assert!(hold(&key) && hold(&key));
+        assert!(!keys_held());
+        assert!(hold() && hold() && keys_held());
+        hold_again(" è");
         // taken away before the release: a test must not type on the computer it runs on
-        assert_eq!(HELD.lock().unwrap().replace(Vec::new()).unwrap().len(), 2);
+        let keys = HELD.lock().unwrap().replace(Vec::new()).unwrap();
+        assert_eq!(keys.len(), 6, "two letters, down and up, then the two keys");
+        let text = |i: usize| {
+            let (mut text, mut len) = ([0; 4], 0);
+            unsafe { CGEvent::keyboard_get_unicode_string(Some(&keys[i].0), 4, &mut len, text.as_mut_ptr()) };
+            String::from_utf16_lossy(&text[..len as usize])
+        };
+        assert_eq!([text(0), text(2)], [" ", "è"], "in order, before the held ones");
         drop(guard);
-        assert!(!hold(&key), "the keyboard is free again");
+        assert!(!hold(), "the keyboard is free again");
     }
 
     #[test]

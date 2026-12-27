@@ -153,8 +153,10 @@ open "$app"
 sleep 5
 edit
 types "abbreviation" "btw" "by the way"
-types "next word typed at once" "btw fine" "by the way fine"
-types "two abbreviations at once: the second stays, nothing gets mixed" "btw btw fine" "by the way btw fine"
+for n in 1 2 3 4 5 6; do # it went wrong only now and then
+  types "next word typed at once, $n" "btw fine" "by the way fine"
+  types "two abbreviations at once: the second stays, nothing gets mixed, $n" "btw btw fine" "by the way btw fine"
+done
 types "capital" "Btw" "By the way"
 empty
 ./hand 0 keys s11 17 13

@@ -526,7 +526,8 @@ fn sync_loop(app: AppHandle) {
     let mut last: Option<std::time::Instant> = None;
     loop {
         let due = last.map_or(true, |t| t.elapsed() >= SYNC_EVERY) || SYNC_DIRTY.load(Relaxed);
-        if due && signed_in(&app) {
+        // not behind a locked screen: a new version has to ask the user for the Mac's Keychain
+        if due && signed_in(&app) && !phrasex_listener::screen_locked() {
             sync_now_inner(&app);
             last = Some(std::time::Instant::now());
         }
@@ -598,6 +599,7 @@ fn sync_logout(app: AppHandle) -> SyncStatus {
 
 #[tauri::command(async)]
 fn sync_now(app: AppHandle) -> SyncStatus {
+    cloud::ask_again();
     sync_now_inner(&app)
 }
 
@@ -1701,7 +1703,17 @@ fn run_engine(app: AppHandle, keys: mpsc::Receiver<Key>) {
                 continue;
             }
             let _hold = phrasex_listener::HoldKeys::start(); // at once: each key that gets past would be erased instead of the abbreviation
-            undo = deliver(&app, e.backspaces, &e.text, e.case).map(|n| (n, e.typed.clone()));
+            let mut backspaces = e.backspaces;
+            if cfg!(target_os = "macos") {
+                // those that did get past before it: erased too, and typed again after the phrase
+                let Some(after) = phrasex_engine::typed_after(keys.try_iter()) else { continue };
+                backspaces += after.chars().count();
+                phrasex_listener::hold_again(&after);
+            }
+            undo = deliver(&app, backspaces, &e.text, e.case).map(|n| (n, e.typed.clone()));
+            if phrasex_listener::keys_held() {
+                undo = None; // they go in after the phrase: a Backspace is for them
+            }
             let _ = state.store.lock().unwrap().count_use_typed(&e.typed);
             while keys.try_recv().is_ok() {} // keys typed in a form or during injection are not triggers
             engine.lock().unwrap().feed(Key::Reset);
