@@ -377,6 +377,8 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
     let menu = tray_menu(app, store, &lang(store), state.paused.load(Relaxed)).map_err(err)?;
     if let Some(tray) = app.tray_by_id("main") {
         tray.set_menu(Some(menu)).map_err(err)?;
+        #[cfg(target_os = "macos")]
+        tray.with_inner_tray_icon(|t| phrasex_listener::keep_icon_menu(|| t.show_menu())).map_err(err)?;
     }
     #[cfg(target_os = "macos")]
     menu_bar(app, &lang(store)).map_err(err)?;

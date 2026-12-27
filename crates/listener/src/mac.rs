@@ -8,7 +8,7 @@
 //! the form are panels: they take the keyboard while the user's app stays the active one.
 
 use block2::RcBlock;
-use dispatch2::{run_on_main, MainThreadBound};
+use dispatch2::{run_on_main, DispatchQueue, MainThreadBound};
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, ClassType, DefinedClass, MainThreadOnly};
@@ -21,6 +21,7 @@ use objc2_core_foundation::{
 use objc2_core_graphics::*;
 use objc2_foundation::{MainThreadMarker, NSActivityOptions, NSArray, NSData, NSDictionary, NSNotification, NSNotificationCenter, NSNotificationName, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 use phrasex_engine::Key;
+use std::cell::RefCell;
 use std::ffi::c_void;
 use std::process::Command;
 use std::ptr::{null, null_mut, NonNull};
@@ -443,6 +444,7 @@ fn watch_focus() {
     }
     let windows = NSNotificationCenter::defaultCenter();
     unsafe {
+        observe(&workspace.notificationCenter(), NSWorkspaceActiveSpaceDidChangeNotification, |_| look_for_full_screen());
         observe(&workspace.notificationCenter(), NSWorkspaceDidActivateApplicationNotification, |n| {
             let app = n.userInfo().and_then(|i| i.objectForKey(NSWorkspaceApplicationKey)).and_then(|a| a.downcast::<NSRunningApplication>().ok());
             if let Some(app) = app {
@@ -474,6 +476,7 @@ fn app_activated(app: &NSRunningApplication) {
     let pid = app.processIdentifier() as isize;
     FRONT_PID.store(pid, Relaxed);
     send(Key::Reset);
+    look_for_full_screen();
     if pid == own_pid() {
         return; // our popup / form: insertions go back to the app before it
     }
@@ -616,6 +619,56 @@ pub fn make_panel(window: isize, rounded: bool) {
 
 /// Our icon in the menu bar (an NSStatusItem).
 static ICON: AtomicIsize = AtomicIsize::new(0);
+/// The window in front is in full screen: the icon has its menu all the time.
+static OVER_FULL_SCREEN: AtomicBool = AtomicBool::new(false);
+/// `keep_icon_menu` is only after the menu: it must not open.
+static KEEPING: AtomicBool = AtomicBool::new(false);
+thread_local!(static ICON_MENU: RefCell<Option<Retained<NSMenu>>> = const { RefCell::new(None) });
+
+/// Remembers the menu of the icon, which only tray-icon has: `show` is its way to open it. After `own_icon_menu`, on the main thread.
+pub fn keep_icon_menu(show: impl FnOnce()) {
+    if ICON.load(Relaxed) != 0 {
+        KEEPING.store(true, Relaxed);
+        show();
+        KEEPING.store(false, Relaxed);
+        give_icon_menu();
+    }
+}
+
+/// Over a full screen app a right click on the icon shows nothing on macOS 27.3, even with our own way to open the menu. An icon
+/// that has a menu is macOS's business, so there it has it, and any click opens it; elsewhere the left one opens the main window.
+fn give_icon_menu() {
+    // SAFETY: set by `own_icon_menu`, see there.
+    if let Some(icon) = unsafe { (ICON.load(Relaxed) as *const NSStatusItem).as_ref() } {
+        ICON_MENU.with_borrow(|menu| icon.setMenu(menu.as_deref().filter(|_| OVER_FULL_SCREEN.load(Relaxed))));
+    }
+}
+
+/// Another app or another desktop is in front. Asked more than once: the change is animated.
+fn look_for_full_screen() {
+    static LAST: AtomicU32 = AtomicU32::new(0);
+    let turn = LAST.fetch_add(1, Relaxed) + 1;
+    std::thread::spawn(move || {
+        for wait in [50, 400, 1000] {
+            sleep(Duration::from_millis(wait));
+            if LAST.load(Relaxed) != turn {
+                return;
+            }
+            let full = autoreleasepool(|_| match front_app() {
+                Some(app) => attribute_as::<AXUIElement>(&app, "AXFocusedWindow")
+                    .and_then(|w| attribute_as::<CFBoolean>(&w, "AXFullScreen"))
+                    .is_some_and(|b| b.as_bool()),
+                None => on_main(|main| {
+                    let ours = NSApplication::sharedApplication(main).windows();
+                    ours.iter().any(|w| w.isOnActiveSpace() && w.styleMask().contains(NSWindowStyleMask::FullScreen))
+                }),
+            });
+            if OVER_FULL_SCREEN.swap(full, Relaxed) != full {
+                DispatchQueue::main().exec_async(give_icon_menu);
+            }
+        }
+    });
+}
 
 /// tray-icon opens the menu by giving it to the icon for a moment and pressing its button (`performClick`): over a full
 /// screen app macOS 27 only highlights the icon. So here that press opens the menu itself. Call it on the main thread.
@@ -638,11 +691,15 @@ extern "C-unwind" fn open_icon_menu(_button: *mut AnyObject, _: Sel, _: *mut Any
     // SAFETY: set by `own_icon_menu`, see there.
     let Some(icon) = (unsafe { (ICON.load(Relaxed) as *const NSStatusItem).as_ref() }) else { return };
     let (Some(menu), Some(button)) = (icon.menu(main), icon.button(main)) else { return };
+    if KEEPING.load(Relaxed) {
+        return ICON_MENU.set(Some(menu));
+    }
     icon.setMenu(None); // or macOS keeps the clicks for itself
     let below = if button.isFlipped() { button.bounds().size.height + 5.0 } else { -5.0 };
     button.highlight(true);
     menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, below), Some(&button)); // until it is closed
     button.highlight(false);
+    DispatchQueue::main().exec_async(give_icon_menu); // tray-icon takes the menu away when this ends
 }
 
 /// Ctrl is held: with the left button it is the Mac's right click.

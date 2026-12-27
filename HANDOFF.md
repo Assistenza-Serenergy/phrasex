@@ -169,6 +169,8 @@ Mac, and each must be able to do everything, the other system's version included
   of each app; the screen of the one with macOS 27 is small, so the buttons of the toolbar show only their icon.
 - Menu of the icon in the menu bar: tray-icon opens it with `performClick`, which on macOS 27.2 does nothing over a full screen
   app (tray-icon issues 251 and 318), so `own_icon_menu` in `mac.rs` replaces that method and opens the menu itself.
+  On the user's 27.3.1 that wasn't enough either, so over a full screen app the icon has the menu all the time (`give_icon_menu`):
+  macOS opens it, with the left button too. Computer use can't click there: only the user can try it.
 - Look: `data-os="mac"` rules at the end of styles.css redraw what WebKit draws its own way; Carlito stands in for Calibri.
   Shortcuts inside the window use Cmd, the global ones keep Ctrl; Backspace also deletes. No "run as administrator".
 - Password fields: macOS hides the keys there from every program, so abbreviations can't work (never work around it: it would
