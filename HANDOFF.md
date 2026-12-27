@@ -2,7 +2,7 @@
 
 Open-source text expander (clean-room alternative to PhraseExpress) for X Holding. MIT, no limits, IT/EN UI.
 Public repo https://github.com/Assistenza-Serenergy/phrasex (gh logged in as Assistenza-Serenergy), branch main,
-GitHub Pages from /docs (website + privacy). Current version 0.4.4, published as a GitHub Release (Windows and Mac).
+GitHub Pages from /docs (website + privacy). Current version 0.4.5, published as a GitHub Release (Windows and Mac).
 Same code for Windows and macOS, all on `main`. The user works on it from two main computers, this Windows PC and a
 Mac, and each must be able to do everything, the other system's version included (see "Two computers").
 
@@ -171,7 +171,7 @@ Mac, and each must be able to do everything, the other system's version included
   app (tray-icon issues 251 and 318), so `own_icon_menu` in `mac.rs` replaces that method and opens the menu itself.
   With the main window open Phrase X is a normal app, in the Dock, and the menus of those open on their own desktop, not over another
   app's full screen (27.3.1; seen in `/usr/bin/log show`, the click does arrive): so it leaves the Dock while that menu is open.
-  Computer use can't click there: only the user can try it.
+  Computer use can't click there: only the user can try it, and it worked.
 - Look: `data-os="mac"` rules at the end of styles.css redraw what WebKit draws its own way; Carlito stands in for Calibri.
   Shortcuts inside the window use Cmd, the global ones keep Ctrl; Backspace also deletes. No "run as administrator".
 - Password fields: macOS hides the keys there from every program, so abbreviations can't work (never work around it: it would
