@@ -137,6 +137,8 @@ Mac, and each must be able to do everything, the other system's version included
   blocks the whole keyboard, so `listen` checks every second (it takes half a millisecond); after `tccutil reset` the usual
   check goes on saying yes, so `permission_missing` also tries a tap for no event (one for the keys loses letters). codesign
   takes our certificate without trusting it first.
+- `NSPasteboard` only on the main thread (`on_main` in `mac.rs`): up to 0.4.1 `watch_clipboard` looked at it while a phrase was being
+  pasted, and now and then macOS closed the app. So the main thread must never wait for a thread that is inserting something.
 - The user's keys wait from the first erased letter to the end of the phrase (`HoldKeys` in `deliver`): the letter typed right after an abbreviation
   reached the app before the abbreviation was erased. When the permission is deleted while the app runs, that process never sees it
   given back: `needs_restart` makes the app start again. Tried by hand on macOS 27.2 with the Italian keyboard.

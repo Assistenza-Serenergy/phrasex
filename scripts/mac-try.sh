@@ -551,8 +551,8 @@ types "permission given again, at the next start" "btw" "by the way"
 
 # two documents side by side, then back as they were
 where() { events 'get {position, size} of windows of process "TextEdit"' | tr -d ' '; }
-halves() { # same height, same width, one ends where the other starts
-  where | awk -F, 'NF == 8 && $2 == $4 && $6 == $8 && ($1 + $5 == $3 || $3 + $7 == $1) && ($5 - $7) ^ 2 <= 1 { print "yes" }'
+halves() { # the first two, above any other: same height, same width, one ends where the other starts
+  where | awk -F, 'NF >= 8 { w = $(NF / 2 + 1); v = $(NF / 2 + 3) } NF >= 8 && $2 == $4 && $(NF / 2 + 2) == $(NF / 2 + 4) && ($1 + w == $3 || $3 + v == $1) && (w - v) ^ 2 <= 1 { print "yes" }'
 }
 split() { press 'key code 20 using {control down, option down}' 3; }
 in_use() { events 'get value of attribute "AXTitle" of (value of attribute "AXFocusedWindow" of process "TextEdit")'; }

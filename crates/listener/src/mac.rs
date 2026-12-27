@@ -8,6 +8,7 @@
 //! the form are panels: they take the keyboard while the user's app stays the active one.
 
 use block2::RcBlock;
+use dispatch2::{run_on_main, MainThreadBound};
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, AnyObject, Imp, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, ClassType, DefinedClass, MainThreadOnly};
@@ -808,7 +809,7 @@ pub fn inject(backspaces: usize, text: &str) {
     }
     let text = text.replace("\r\n", "\n");
     if (text.contains('\n') || text.chars().count() > PASTE_MIN_CHARS) && !in_terminal() {
-        autoreleasepool(|_| paste(unsafe { NSPasteboardTypeString }, NSData::with_bytes(text.as_bytes())));
+        paste(text.as_bytes(), false);
         return;
     }
     for c in text.chars() {
@@ -881,29 +882,43 @@ define_class!(
     }
 );
 
+/// Everything that touches the clipboard goes through here. macOS's object for it isn't made for several threads: one looking
+/// at it while another wrote closed the app, and our windows (web pages) use it on the main thread too.
+/// The main thread must never wait for a thread that is inserting something.
+fn on_main<R: Send>(f: impl FnOnce(MainThreadMarker) -> R + Send) -> R {
+    run_on_main(|main| autoreleasepool(|_| f(main)))
+}
+
 /// Puts `data` on the clipboard, presses Cmd+V, then puts the user's clipboard back. Not on the main thread:
 /// it waits for it.
-fn paste(kind: &NSPasteboardType, data: Retained<NSData>) {
-    let board = NSPasteboard::generalPasteboard();
-    let saved: Vec<Retained<NSPasteboardItem>> = board
-        .pasteboardItems()
-        .map(|items| items.iter().map(|item| copy_of(&item)).collect())
-        .unwrap_or_default();
-
+fn paste(data: &[u8], picture: bool) {
     let (tx, read) = mpsc::channel();
-    let source = Paste::alloc().set_ivars((data, tx));
-    let source: Retained<Paste> = unsafe { msg_send![super(source), init] };
-    let item = NSPasteboardItem::new();
-    item.setDataProvider_forTypes(ProtocolObject::from_ref(&*source), &NSArray::from_slice(&[kind]));
-    item.setData_forType(&NSData::new(), &NSString::from_str(TRANSIENT));
-    if write(&board, vec![item]) {
+    let (written, saved, source) = on_main(move |main| {
+        let board = NSPasteboard::generalPasteboard();
+        let saved: Vec<Retained<NSPasteboardItem>> = board
+            .pasteboardItems()
+            .map(|items| items.iter().map(|item| copy_of(&item)).collect())
+            .unwrap_or_default();
+        let source = Paste::alloc().set_ivars((NSData::with_bytes(data), tx));
+        let source: Retained<Paste> = unsafe { msg_send![super(source), init] };
+        let kind = unsafe { if picture { NSPasteboardTypePNG } else { NSPasteboardTypeString } };
+        let item = NSPasteboardItem::new();
+        item.setDataProvider_forTypes(ProtocolObject::from_ref(&*source), &NSArray::from_slice(&[kind]));
+        item.setData_forType(&NSData::new(), &NSString::from_str(TRANSIENT));
+        (write(&board, vec![item]), MainThreadBound::new(saved, main), MainThreadBound::new(source, main))
+    });
+    if written {
         press(code::V, CGEventFlags::MaskCommand);
         // a busy app reads the clipboard late: giving it back earlier would paste the wrong thing
         let _ = read.recv_timeout(Duration::from_millis(2000));
         sleep(Duration::from_millis(PASTE_SETTLE_MS));
     }
-    write(&board, saved);
-    OWN_CLIP_SEQ.store(board.changeCount(), Relaxed);
+    on_main(move |main| {
+        let board = NSPasteboard::generalPasteboard();
+        write(&board, saved.into_inner(main));
+        OWN_CLIP_SEQ.store(board.changeCount(), Relaxed);
+        drop(source); // it had to stay until now
+    });
 }
 
 /// Items on the clipboard can't be written back: their content goes into new ones.
@@ -927,15 +942,15 @@ fn write(board: &NSPasteboard, items: Vec<Retained<NSPasteboardItem>>) -> bool {
 pub fn inject_image(png: &[u8]) {
     let _hold = HoldKeys::start();
     wait_modifiers_released();
-    autoreleasepool(|_| paste(unsafe { NSPasteboardTypePNG }, NSData::with_bytes(png)));
+    paste(png, true);
 }
 
 /// Changes every time anything is copied.
 pub fn clipboard_sequence() -> isize {
-    autoreleasepool(|_| NSPasteboard::generalPasteboard().changeCount())
+    on_main(|_| NSPasteboard::generalPasteboard().changeCount())
 }
 
-/// The clipboard, unless it is our own paste, private content (password managers) or files copied in Finder.
+/// On the main thread. The clipboard, unless it is our own paste, private content (password managers) or files copied in Finder.
 fn board_for_history() -> Option<Retained<NSPasteboard>> {
     let board = NSPasteboard::generalPasteboard();
     let types: Vec<String> = board.types()?.iter().map(|t| t.to_string()).collect();
@@ -945,7 +960,7 @@ fn board_for_history() -> Option<Retained<NSPasteboard>> {
 
 /// Text the user just copied, for the clipboard history.
 pub fn copied_text() -> Option<String> {
-    autoreleasepool(|_| {
+    on_main(|_| {
         let text = board_for_history()?.stringForType(unsafe { NSPasteboardTypeString })?.to_string();
         (!text.trim().is_empty()).then_some(text)
     })
@@ -953,16 +968,21 @@ pub fn copied_text() -> Option<String> {
 
 /// A picture the user just copied (PNG bytes), when there is no text.
 pub fn copied_image() -> Option<Vec<u8>> {
-    autoreleasepool(|_| {
+    let (picture, is_png) = on_main(|_| {
         let board = board_for_history()?;
         if board.stringForType(unsafe { NSPasteboardTypeString }).is_some() {
             return None;
         }
         if let Some(png) = board.dataForType(unsafe { NSPasteboardTypePNG }) {
-            return Some(png.to_vec());
+            return Some((png.to_vec(), true));
         }
-        let tiff = board.dataForType(unsafe { NSPasteboardTypeTIFF })?;
-        let image = NSBitmapImageRep::imageRepWithData(&tiff)?;
+        Some((board.dataForType(unsafe { NSPasteboardTypeTIFF })?.to_vec(), false))
+    })?;
+    if is_png {
+        return Some(picture);
+    }
+    autoreleasepool(|_| {
+        let image = NSBitmapImageRep::imageRepWithData(&NSData::with_bytes(&picture))?;
         let png = unsafe { image.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }?;
         Some(png.to_vec())
     })
@@ -989,7 +1009,7 @@ impl phrasex_engine::macros::Context for System {
     }
 
     fn clipboard(&self) -> String {
-        autoreleasepool(|_| {
+        on_main(|_| {
             let text = NSPasteboard::generalPasteboard().stringForType(unsafe { NSPasteboardTypeString });
             text.map(|t| t.to_string()).unwrap_or_default()
         })
