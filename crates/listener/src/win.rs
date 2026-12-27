@@ -89,7 +89,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
             }
         }
     } else if code == HC_ACTION as i32 {
-        let _ = COMBO_KEY.compare_exchange((*(lp as *const KBDLLHOOKSTRUCT)).vkCode, 0, Relaxed, Relaxed);
+        // with Win released too: the letter's own release can get lost
+        let vk = (*(lp as *const KBDLLHOOKSTRUCT)).vkCode;
+        if vk == COMBO_KEY.load(Relaxed) || vk == VK_LWIN as u32 || vk == VK_RWIN as u32 {
+            COMBO_KEY.store(0, Relaxed);
+        }
     }
     CallNextHookEx(null_mut(), code, wp, lp)
 }

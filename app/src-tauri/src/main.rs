@@ -2019,6 +2019,8 @@ fn main() {
 
     #[allow(unused_mut)] // only the Mac changes it
     let mut app = tauri::Builder::default()
+        // or Windows gives our keyboard hook no key while a window of ours is in front (Tauri asks for the raw input then)
+        .device_event_filter(tauri::DeviceEventFilter::Always)
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show_main(app)))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec!["--minimized"])))
         .plugin(tauri_plugin_updater::Builder::new().build())

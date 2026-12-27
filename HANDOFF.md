@@ -101,6 +101,7 @@ Mac, and each must be able to do everything, the other system's version included
   field has the focus the listener also tells it what was pressed (event "combo"), so on a Mac any one of Fn, Ctrl, Option and
   Cmd + a letter can be recorded, Cmd+C included. On Windows Fn can't work: the keyboard keeps it to itself. In password fields
   of a Mac the ones with Fn don't arrive (they need the listener).
+- Windows: `device_event_filter(Always)` must stay, or the keyboard hook gets no key while one of our windows is in front.
 - Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; only "Aggiorna" in the
   toolbar says that there is one (the user doesn't want red dots, nor explanations next to the button).
 - Theme: system / light / dark (`data-theme` on <html> + window setTheme).
