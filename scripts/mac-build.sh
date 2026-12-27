@@ -8,6 +8,7 @@
 set -e
 cd "$(dirname "$0")/.."
 [ ! -f "$HOME/.cargo/env" ] || . "$HOME/.cargo/env"
+[ ! -d /opt/homebrew/opt/rustup/bin ] || PATH="/opt/homebrew/opt/rustup/bin:$PATH" # Rust from Homebrew
 repo=Assistenza-Serenergy/phrasex
 target=
 cert="$HOME/.tauri/phrasex-mac.p12"

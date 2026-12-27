@@ -90,6 +90,7 @@ Mac, and each must be able to do everything, the other system's version included
 - Undo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z; Cmd on a Mac): `Undo` in main.rs keeps library, trash and settings before each change (`remember`);
   not "run as administrator". `undo_group` makes one step of several calls (a group moved). In a text field its own undo comes first
   (`typedIn` in App.tsx), so what the app writes in a field goes through `execCommand`. Changes from another computer empty the steps.
+  The Mac's Edit menu has our own Undo and Redo (event "travel"): macOS's know only the text fields.
 - Trash: JSON snapshot per deletion, restore into the original parent, purged after 30 days.
 - Clipboard history: text and images (PNG, max 20 images of 200 items); password-manager content skipped.
 - Screenshots: two shortcuts in Settings > Generale (`shot_area_hotkey`, `shot_full_hotkey`, "" = off, local to each computer);
@@ -100,7 +101,10 @@ Mac, and each must be able to do everything, the other system's version included
   Pressed again it puts them back, if they are still where it left them and one of them is in front. `split.rs` decides, `mac_split.rs`
   and `win_split.rs` list and move. All of them are listed (user's wish), ours too: on a Mac asking about our own window through
   accessibility must run on the main thread. Left out only what the system doesn't list: a Mac's windows on another desktop.
-  Mac: `activate` raises only the chosen window, `AXFrontmost` all those of its app, which would cover the one next to it.
+  Mac: `activate` raises only the chosen window, `AXFrontmost` all those of its app, which would cover the one next to it: so the
+  picked ones are raised once more at the end. macOS calls a window `AXDialog` while it is minimized or its app is hidden (a real
+  dialog has no `AXMinimizeButton`), and doesn't list those in full screen: `full_screen_of` finds them by number, with a function
+  Apple doesn't document (`_AXUIElementCreateWithRemoteToken`, looked for with `dlsym`: without it they are only left out).
   Windows: 10 and 11 have invisible borders (`outer` / `seen`); an administrator's window is refused, and the panel says so.
 - Shortcut fields: all the global shortcuts are off while one has the focus, so in Settings it is left by itself when the keys
   are released (`leave`); before 0.3.4 a new shortcut seemed dead until the user clicked elsewhere.

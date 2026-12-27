@@ -2011,6 +2011,9 @@ fn menu_bar(app: &AppHandle, lang: &str) -> tauri::Result<()> {
     let tr = |it: &'static str, en: &'static str| Some(if lang == "en" { en } else { it });
     let line = || P::separator(app);
     let settings = MenuItem::with_id(app, "settings", tr("Impostazioni…", "Settings…").unwrap(), true, Some("Cmd+,"))?;
+    // ours, not macOS's: those know only the text fields
+    let undo = MenuItem::with_id(app, "undo", tr("Annulla", "Undo").unwrap(), true, Some("Cmd+Z"))?;
+    let redo = MenuItem::with_id(app, "redo", tr("Ripristina", "Redo").unwrap(), true, Some("Cmd+Shift+Z"))?;
     let menu = Menu::with_items(app, &[
         &Submenu::with_items(app, "Phrase X", true, &[
             &settings, &line()?,
@@ -2018,7 +2021,7 @@ fn menu_bar(app: &AppHandle, lang: &str) -> tauri::Result<()> {
             &P::quit(app, tr("Esci da Phrase X", "Quit Phrase X"))?,
         ])?,
         &Submenu::with_items(app, tr("Modifica", "Edit").unwrap(), true, &[
-            &P::undo(app, tr("Annulla", "Undo"))?, &P::redo(app, tr("Ripristina", "Redo"))?, &line()?,
+            &undo, &redo, &line()?,
             &P::cut(app, tr("Taglia", "Cut"))?, &P::copy(app, tr("Copia", "Copy"))?, &P::paste(app, tr("Incolla", "Paste"))?,
             &P::select_all(app, tr("Seleziona tutto", "Select All"))?,
         ])?,
@@ -2163,6 +2166,10 @@ fn main() {
                         show_main(app);
                         let _ = app.emit_to("main", "open-settings", ());
                     }
+                    which @ ("undo" | "redo") => match app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
+                        Some(w) if w.label() != "main" => _ = w.eval(format!("document.execCommand('{which}')")),
+                        _ => _ = app.emit_to("main", "travel", which),
+                    },
                     "pause" => {
                         let state = app.state::<AppState>();
                         let p = !state.paused.load(Relaxed);

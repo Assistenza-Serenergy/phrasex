@@ -1,6 +1,7 @@
 //! The open windows, to put them side by side: which are open, where they are, moving them.
 //! Everything goes through accessibility, so the permission Phrase X already has is enough (pictures of the windows
-//! would need the one to record the screen). Windows on another desktop are left out: macOS doesn't list them.
+//! would need the one to record the screen). Windows on another desktop are left out: macOS doesn't list them. Nor those in
+//! full screen, which have a desktop of their own: `full_screen_of` finds them.
 //! Asking about our own window runs our own code, so it is done on the main thread.
 
 use super::*;
@@ -47,6 +48,12 @@ pub fn open_windows() -> Vec<OpenWindow> {
             let asked: Vec<_> = apps.iter().map(|a| a.processIdentifier() as isize).map(|pid| s.spawn(move || on_its_thread(pid, || windows_of(pid)))).collect();
             asked.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
         });
+        let covering = covering_elsewhere();
+        found.extend(std::thread::scope(|s| {
+            let covering = covering.into_iter().filter(|pid| apps.iter().any(|a| a.processIdentifier() as isize == *pid));
+            let asked: Vec<_> = covering.map(|pid| s.spawn(move || full_screen_of(pid))).collect();
+            asked.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect::<Vec<_>>()
+        }));
         let mut sorted = Vec::new();
         for (pid, frame) in on_screen() {
             if let Some(i) = found.iter().position(|f| f.window.pid == pid && !f.before.minimized && near(f.before.frame, frame)) {
@@ -97,24 +104,79 @@ fn windows_of(pid: isize) -> Vec<Found> {
     let Some(list) = attribute_as::<CFArray>(&app, "AXWindows") else { return Vec::new() };
     // SAFETY: AXWindows is a list of elements.
     let list: CFRetained<CFArray<AXUIElement>> = unsafe { CFRetained::cast_unchecked(list) };
-    list.iter()
-        .filter_map(|element| {
-            unsafe { element.set_messaging_timeout(0.5) };
-            let text = |name| attribute_as::<CFString>(&element, name).map(|t| t.to_string()).unwrap_or_default();
-            if text("AXSubrole") != "AXStandardWindow" {
-                return None; // panels, dialogs
-            }
-            let title = text("AXTitle");
-            let window = Window { element, pid };
-            Some(Found { title, before: window.now()?, window })
+    list.iter().filter_map(|element| found(element, pid)).collect()
+}
+
+/// None = not a window to put side by side: a panel, a dialog.
+fn found(element: CFRetained<AXUIElement>, pid: isize) -> Option<Found> {
+    unsafe { element.set_messaging_timeout(0.5) };
+    let text = |name| attribute_as::<CFString>(&element, name).map(|t| t.to_string()).unwrap_or_default();
+    let kind = text("AXSubrole");
+    if kind != "AXStandardWindow" && kind != "AXDialog" {
+        return None;
+    }
+    let title = text("AXTitle");
+    let window = Window { element, pid };
+    let before = window.now()?;
+    // macOS calls every window a dialog while it is minimized or its app is hidden; a real dialog has no button to minimize it
+    let real = kind == "AXStandardWindow" || ((before.minimized || before.hidden) && attribute(&window.element, "AXMinimizeButton").is_some());
+    real.then_some(Found { title, before, window })
+}
+
+/// The apps with a window as wide as a screen on another desktop: it may be in full screen.
+fn covering_elsewhere() -> Vec<isize> {
+    let mut ids = [0; 16];
+    let mut count = 0;
+    unsafe { CGGetActiveDisplayList(ids.len() as _, ids.as_mut_ptr(), &mut count) };
+    let screens: Vec<i32> = ids[..count as usize].iter().map(|&id| CGDisplayBounds(id).size.width.round() as i32).collect();
+    let here = on_screen();
+    let mut pids: Vec<isize> = listed(CGWindowListOption::OptionAll)
+        .into_iter()
+        .filter(|(pid, f)| *pid != own_pid() && screens.contains(&f[2]) && f[3] > f[2] / 3 && !here.contains(&(*pid, *f)))
+        .map(|(pid, _)| pid)
+        .collect();
+    pids.sort();
+    pids.dedup();
+    pids
+}
+
+/// The windows of an app in full screen on another desktop. macOS doesn't list them, but gives any element whose number is known:
+/// the function isn't documented, so without it they are simply not there, as with an app that has made too many elements.
+fn full_screen_of(pid: isize) -> Vec<Found> {
+    type Make = unsafe extern "C" fn(*const CFData) -> *mut AXUIElement;
+    let make = unsafe { libc::dlsym(libc::RTLD_DEFAULT, c"_AXUIElementCreateWithRemoteToken".as_ptr()) };
+    if make.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: that is how the function is, on every macOS that has it.
+    let make: Make = unsafe { std::mem::transmute(make) };
+    let known = windows_of(pid);
+    let start = Instant::now();
+    (0u64..1000)
+        .take_while(|_| start.elapsed() < Duration::from_millis(150))
+        .filter_map(|number| {
+            let mut token = [0u8; 20];
+            token[..4].copy_from_slice(&(pid as i32).to_ne_bytes());
+            token[8..12].copy_from_slice(&0x636f_636fu32.to_ne_bytes()); // "coco"
+            token[12..].copy_from_slice(&number.to_ne_bytes());
+            let element = NonNull::new(unsafe { make(&*CFData::from_bytes(&token)) })?;
+            // SAFETY: the function gives an element of ours to release.
+            let element = unsafe { CFRetained::from_raw(element) };
+            unsafe { element.set_messaging_timeout(0.1) };
+            attribute_as::<CFBoolean>(&element, "AXFullScreen").filter(|b| b.as_bool())?;
+            found(element, pid).filter(|f| !known.iter().any(|k| k.window.element == f.window.element))
         })
         .collect()
 }
 
-/// The windows on the screen, front to back. Who they belong to and where they are need no permission.
+/// The windows on the screen, front to back.
 fn on_screen() -> Vec<(isize, Frame)> {
-    let options = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
-    let Some(list) = CGWindowListCopyWindowInfo(options, 0) else { return Vec::new() };
+    listed(CGWindowListOption::OptionOnScreenOnly)
+}
+
+/// Who the windows belong to and where they are need no permission.
+fn listed(which: CGWindowListOption) -> Vec<(isize, Frame)> {
+    let Some(list) = CGWindowListCopyWindowInfo(which | CGWindowListOption::ExcludeDesktopElements, 0) else { return Vec::new() };
     // SAFETY: a list of dictionaries whose keys are strings, says the documentation.
     let list: CFRetained<CFArray<CFDictionary<CFString, CFType>>> = unsafe { CFRetained::cast_unchecked(list) };
     list.iter()
@@ -255,7 +317,7 @@ pub fn bring_forward(windows: &[Window]) {
     };
     for w in windows.iter().rev() {
         w.turn("AXMain", true);
-        on_its_thread(w.pid, || _ = unsafe { w.element.perform_action(&CFString::from_str("AXRaise")) });
+        raise(w);
         activate(w.pid); // only that window comes forward, not the others of its app, which could cover the one next to it
         if !arrived(w) && w.pid != own_pid() {
             let app = unsafe { AXUIElement::new_application(w.pid as _) };
@@ -264,4 +326,9 @@ pub fn bring_forward(windows: &[Window]) {
             arrived(w);
         }
     }
+    windows.iter().rev().for_each(raise); // that second way brings forward all the windows of the app: the picked ones above them again
+}
+
+fn raise(w: &Window) {
+    on_its_thread(w.pid, || _ = unsafe { w.element.perform_action(&CFString::from_str("AXRaise")) });
 }

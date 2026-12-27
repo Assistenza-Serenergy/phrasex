@@ -173,6 +173,8 @@ export default function App() {
       .catch((e) => setMsg({ text: String(e), error: true }));
     const unPaused = listen<boolean>("paused", (ev) => setLib((l) => l && { ...l, paused: ev.payload }));
     const unSettings = listen("open-settings", () => setView("settings"));
+    // The Mac's Edit menu. The keys come here first, as everywhere.
+    const unTravel = listen<"undo" | "redo">("travel", (ev) => void undoOrRedo(ev.payload, document.activeElement));
     // Cloud sync brought changes from another PC.
     const unSynced = listen("library-changed", () => {
       void api.library().then((l) => onSynced.current(l)).catch(() => {});
@@ -188,6 +190,7 @@ export default function App() {
     return () => {
       void unPaused.then((f) => f());
       void unSettings.then((f) => f());
+      void unTravel.then((f) => f());
       void unSynced.then((f) => f());
       void unEntry.then((f) => f());
     };
@@ -372,7 +375,9 @@ export default function App() {
     try {
       await pendingSettings.current();
       if (!(await api[which]())) return setMsg({ text: t(which === "undo" ? "nothingToUndo" : "nothingToRedo"), error: false });
-      applySelection(sel, await refresh());
+      const l = await refresh();
+      applySelection(sel, l);
+      setMulti((m) => m.filter((i) => (i.kind === "entry" ? l.entries : l.folders).some((x) => x.id === i.id)));
       setSettings(await api.settings());
       void loadTrash();
       if (trashSel !== null) setTrashSel("all");
