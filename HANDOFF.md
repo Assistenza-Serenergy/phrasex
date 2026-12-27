@@ -2,7 +2,7 @@
 
 Open-source text expander (clean-room alternative to PhraseExpress) for X Holding. MIT, no limits, IT/EN UI.
 Public repo https://github.com/Assistenza-Serenergy/phrasex (gh logged in as Assistenza-Serenergy), branch main,
-GitHub Pages from /docs (website + privacy). Current version 0.4.2, published as a GitHub Release (Windows and Mac).
+GitHub Pages from /docs (website + privacy). Current version 0.4.4, published as a GitHub Release (Windows and Mac).
 Same code for Windows and macOS, all on `main`. The user works on it from two main computers, this Windows PC and a
 Mac, and each must be able to do everything, the other system's version included (see "Two computers").
 
@@ -89,9 +89,10 @@ Mac, and each must be able to do everything, the other system's version included
   the picture goes to the clipboard, so also to its history. Windows: `ms-screenclip:` (Snipping Tool) for an area, GDI for the
   whole screen. Mac: Phrase X presses macOS's own Cmd+Ctrl+Shift+4 / 3, because `screencapture` would need one more permission.
 - Windows side by side (`split_hotkey`, "" = off, local to each computer): the shortcut opens the popup in its "split" mode
-  (`Split.tsx`) with the open windows, last used first and two already picked; 2 or 3 share the screen of the window in use.
+  (`Split.tsx`) with the open windows, last used first and two already picked; 2 to 4 share the screen of the window in use.
   Pressed again it puts them back, if they are still where it left them and one of them is in front. `split.rs` decides, `mac_split.rs`
-  and `win_split.rs` list and move. Ours are left out: on a Mac asking our own windows through accessibility runs on the wrong thread.
+  and `win_split.rs` list and move. All of them are listed (user's wish), ours too: on a Mac asking about our own window through
+  accessibility must run on the main thread. Left out only what the system doesn't list: a Mac's windows on another desktop.
   Mac: `activate` raises only the chosen window, `AXFrontmost` all those of its app, which would cover the one next to it.
   Windows: 10 and 11 have invisible borders (`outer` / `seen`); an administrator's window is refused, and the panel says so.
 - Shortcut fields: all the global shortcuts are off while one has the focus, so in Settings it is left by itself when the keys

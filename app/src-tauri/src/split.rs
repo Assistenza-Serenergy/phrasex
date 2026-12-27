@@ -1,4 +1,4 @@
-//! Side by side: a shortcut opens a panel with the open windows, the user picks 2 or 3 and they share the screen.
+//! Side by side: a shortcut opens a panel with the open windows, the user picks 2 to 4 and they share the screen.
 //! The same shortcut puts them back, as long as they are where it left them and the user is in one of them.
 
 use crate::{err, reveal_popup, Place, Res};
@@ -96,22 +96,22 @@ pub fn split_reveal(app: AppHandle, height: f64) {
     }
 }
 
-/// Puts the picked windows side by side, in that order; `big` = a large one and two on top of each other.
+/// Puts the picked windows side by side, in that order; `stacked` as in `places`.
 /// The answer is what couldn't be moved: then nothing changes and the panel stays.
 #[tauri::command(async)]
-pub fn split_apply(app: AppHandle, picks: Vec<usize>, big: bool) -> Res<Vec<usize>> {
+pub fn split_apply(app: AppHandle, picks: Vec<usize>, stacked: bool) -> Res<Vec<usize>> {
     let _busy = BUSY.lock().map_err(err)?;
     let (windows, area) = {
         let state = state();
         let Some((open, area)) = &state.open else { return Ok(vec![]) };
         (picks.iter().filter_map(|&i| Some(open.get(i)?.window.clone())).collect::<Vec<_>>(), *area)
     };
-    if windows.len() != picks.len() || !(2..=3).contains(&windows.len()) {
+    if windows.len() != picks.len() || !(2..=4).contains(&windows.len()) {
         return Err("invalid windows".into());
     }
     let mut done = Vec::new();
     let mut refused = Vec::new();
-    for ((window, to), pick) in windows.iter().zip(places(windows.len(), big, area)).zip(&picks) {
+    for ((window, to), pick) in windows.iter().zip(places(windows.len(), stacked, area)).zip(&picks) {
         let before = window.now();
         match before {
             Some(before) if window.place(to) => {
@@ -146,9 +146,14 @@ fn near(a: Frame, b: Frame) -> bool {
     a.iter().zip(b).all(|(a, b)| (a - b).abs() <= 8)
 }
 
-/// How `n` windows share the area: columns, or (3 windows, `big`) a large one with two on top of each other at its right.
-fn places(n: usize, big: bool, [x, y, w, h]: Frame) -> Vec<Frame> {
-    if n == 3 && big {
+/// How `n` windows share the area: columns, or `stacked`: 3 = a large one with two on top of each other at its right,
+/// 4 = two above and two below.
+fn places(n: usize, stacked: bool, [x, y, w, h]: Frame) -> Vec<Frame> {
+    if n == 4 && stacked {
+        let (left, top) = (w / 2, h / 2);
+        return vec![[x, y, left, top], [x + left, y, w - left, top], [x, y + top, left, h - top], [x + left, y + top, w - left, h - top]];
+    }
+    if n == 3 && stacked {
         let (left, top) = (w * 3 / 5, h / 2);
         return vec![[x, y, left, h], [x + left, y, w - left, top], [x + left, y + top, w - left, h - top]];
     }
@@ -162,16 +167,17 @@ mod tests {
 
     #[test]
     fn windows_fill_the_screen_without_holes() {
-        // a second screen at the left of the first, with a width that 2 and 3 don't divide
+        // a second screen at the left of the first, with a width that 2, 3 and 4 don't divide
         let area = [-1367, 25, 1367, 743];
         assert_eq!(places(2, false, area), [[-1367, 25, 683, 743], [-684, 25, 684, 743]]);
         assert_eq!(places(2, true, area), places(2, false, area), "two windows have one arrangement");
-        for (n, big) in [(2, false), (3, false), (3, true)] {
-            let all = places(n, big, area);
+        for (n, stacked) in [(2, false), (3, false), (3, true), (4, false), (4, true)] {
+            let all = places(n, stacked, area);
             assert_eq!(all.len(), n);
-            assert_eq!(all.iter().map(|[_, _, w, h]| w * h).sum::<i32>(), area[2] * area[3], "{n} {big}");
+            assert_eq!(all.iter().map(|[_, _, w, h]| w * h).sum::<i32>(), area[2] * area[3], "{n} {stacked}");
             assert!(all.iter().all(|[x, y, w, h]| *x >= -1367 && x + w <= 0 && *y >= 25 && y + h <= 768));
         }
         assert_eq!(places(3, true, [0, 0, 1000, 600]), [[0, 0, 600, 600], [600, 0, 400, 300], [600, 300, 400, 300]]);
+        assert_eq!(places(4, true, [0, 0, 1000, 600]), [[0, 0, 500, 300], [500, 0, 500, 300], [0, 300, 500, 300], [500, 300, 500, 300]]);
     }
 }

@@ -1,4 +1,4 @@
-//! The windows of the other apps, to put them side by side: which are open, where they are, moving them.
+//! The open windows, to put them side by side: which are open, where they are, moving them.
 //! Those opened as administrator can be moved only when Phrase X runs as administrator too.
 
 use super::*;
@@ -42,7 +42,7 @@ unsafe fn title_of(hwnd: HWND) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-/// The windows Alt+Tab shows, without ours and those of a blocked app (moving them would block us too).
+/// The windows Alt+Tab shows (of ours only the main one), without those of a blocked app (moving them would block us too).
 unsafe fn in_taskbar(hwnd: HWND) -> bool {
     unsafe {
         let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
@@ -53,7 +53,7 @@ unsafe fn in_taskbar(hwnd: HWND) -> bool {
             && cloaked == 0
             && style & WS_EX_TOOLWINDOW == 0
             && (own_button || (GetWindow(hwnd, GW_OWNER).is_null() && style & WS_EX_NOACTIVATE == 0))
-            && window_pid(hwnd) != std::process::id()
+            && (window_pid(hwnd) != std::process::id() || hwnd as isize == MAIN_WINDOW.load(Relaxed))
             && !is_shell(hwnd)
             && IsHungAppWindow(hwnd) == 0
     }

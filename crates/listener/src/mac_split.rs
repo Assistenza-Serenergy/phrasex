@@ -1,6 +1,7 @@
-//! The windows of the other apps, to put them side by side: which are open, where they are, moving them.
+//! The open windows, to put them side by side: which are open, where they are, moving them.
 //! Everything goes through accessibility, so the permission Phrase X already has is enough (pictures of the windows
-//! would need the one to record the screen). Windows in full screen or on another desktop are left out.
+//! would need the one to record the screen). Windows on another desktop are left out: macOS doesn't list them.
+//! Asking about our own window runs our own code, so it is done on the main thread.
 
 use super::*;
 use crate::{Frame, OpenWindow};
@@ -15,12 +16,16 @@ pub struct Window {
 }
 // SAFETY: the element is a constant reference to a window of another process; its functions work from any thread.
 unsafe impl Send for Window {}
+unsafe impl Sync for Window {}
 
 /// Where a window was, to put it back.
 #[derive(Clone)]
 pub struct Before {
     frame: Frame,
     minimized: bool,
+    full_screen: bool,
+    /// Its app was hidden (Cmd+H).
+    hidden: bool,
 }
 
 struct Found {
@@ -29,17 +34,17 @@ struct Found {
     before: Before,
 }
 
-/// The open windows, the last used first, then the minimized ones.
+/// The open windows, the last used first, then those not on the screen now (full screen, hidden, minimized).
 pub fn open_windows() -> Vec<OpenWindow> {
     autoreleasepool(|_| {
         let running = NSWorkspace::sharedWorkspace().runningApplications();
         let apps: Vec<_> = running
             .iter()
-            .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular && a.processIdentifier() as isize != own_pid())
+            .filter(|a| a.activationPolicy() == NSApplicationActivationPolicy::Regular)
             .collect();
         // all the apps at once: a slow one doesn't keep the others waiting
         let mut found: Vec<Found> = std::thread::scope(|s| {
-            let asked: Vec<_> = apps.iter().map(|a| a.processIdentifier() as isize).map(|pid| s.spawn(move || windows_of(pid))).collect();
+            let asked: Vec<_> = apps.iter().map(|a| a.processIdentifier() as isize).map(|pid| s.spawn(move || on_its_thread(pid, || windows_of(pid)))).collect();
             asked.into_iter().flat_map(|t| t.join().unwrap_or_default()).collect()
         });
         let mut sorted = Vec::new();
@@ -48,7 +53,8 @@ pub fn open_windows() -> Vec<OpenWindow> {
                 sorted.push(found.remove(i));
             }
         }
-        sorted.extend(found.into_iter().filter(|f| f.before.minimized)); // the rest is on another desktop, or hidden
+        found.sort_by_key(|f| f.before.minimized);
+        sorted.extend(found);
         let mut icons: Vec<(isize, Option<Vec<u8>>)> = Vec::new();
         sorted
             .into_iter()
@@ -68,6 +74,23 @@ pub fn open_windows() -> Vec<OpenWindow> {
     })
 }
 
+/// Runs it here, or on the main thread when it is about our own window.
+fn on_its_thread<T: Send>(pid: isize, f: impl FnOnce() -> T + Send) -> T {
+    if pid == own_pid() { dispatch2::run_on_main(|_| f()) } else { f() }
+}
+
+fn running(pid: isize) -> Option<Retained<NSRunningApplication>> {
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid as _)
+}
+
+/// Waits for something macOS does with an animation.
+fn wait(max: Duration, done: impl Fn() -> bool) {
+    let start = Instant::now();
+    while !done() && start.elapsed() < max {
+        sleep(Duration::from_millis(20));
+    }
+}
+
 fn windows_of(pid: isize) -> Vec<Found> {
     let app = unsafe { AXUIElement::new_application(pid as _) };
     unsafe { app.set_messaging_timeout(0.3) };
@@ -78,7 +101,7 @@ fn windows_of(pid: isize) -> Vec<Found> {
         .filter_map(|element| {
             unsafe { element.set_messaging_timeout(0.5) };
             let text = |name| attribute_as::<CFString>(&element, name).map(|t| t.to_string()).unwrap_or_default();
-            if text("AXSubrole") != "AXStandardWindow" || is(&element, "AXFullScreen") {
+            if text("AXSubrole") != "AXStandardWindow" {
                 return None; // panels, dialogs
             }
             let title = text("AXTitle");
@@ -86,10 +109,6 @@ fn windows_of(pid: isize) -> Vec<Found> {
             Some(Found { title, before: window.now()?, window })
         })
         .collect()
-}
-
-fn is(el: &AXUIElement, name: &str) -> bool {
-    attribute_as::<CFBoolean>(el, name).is_some_and(|b| b.as_bool())
 }
 
 /// The windows on the screen, front to back. Who they belong to and where they are need no permission.
@@ -141,61 +160,87 @@ fn png_of(icon: &NSImage) -> Option<Vec<u8>> {
 impl Window {
     /// Where it is, in screen points. None = closed.
     pub fn frame(&self) -> Option<Frame> {
-        let (mut at, mut size) = (CGPoint::default(), CGSize::default());
-        let read = |name, kind, to: NonNull<c_void>| attribute_as::<AXValue>(&self.element, name).is_some_and(|v| unsafe { v.value(kind, to) });
-        let ok = read("AXPosition", AXValueType::CGPoint, NonNull::from(&mut at).cast()) && read("AXSize", AXValueType::CGSize, NonNull::from(&mut size).cast());
-        ok.then(|| frame_of(CGRect::new(at, size)))
+        on_its_thread(self.pid, || {
+            let (mut at, mut size) = (CGPoint::default(), CGSize::default());
+            let read = |name, kind, to: NonNull<c_void>| attribute_as::<AXValue>(&self.element, name).is_some_and(|v| unsafe { v.value(kind, to) });
+            let ok = read("AXPosition", AXValueType::CGPoint, NonNull::from(&mut at).cast()) && read("AXSize", AXValueType::CGSize, NonNull::from(&mut size).cast());
+            ok.then(|| frame_of(CGRect::new(at, size)))
+        })
     }
 
     pub fn now(&self) -> Option<Before> {
-        Some(Before { frame: self.frame()?, minimized: is(&self.element, "AXMinimized") })
+        Some(Before { frame: self.frame()?, minimized: self.is("AXMinimized"), full_screen: self.is("AXFullScreen"), hidden: self.hidden() })
     }
 
     /// Moves it there; false = it can't be moved. An app may keep it larger than asked (it has its own smallest size).
     pub fn place(&self, [x, y, w, h]: Frame) -> bool {
-        if is(&self.element, "AXMinimized") {
-            self.minimize(false);
-            let start = Instant::now();
-            while is(&self.element, "AXMinimized") && start.elapsed() < Duration::from_secs(1) {
-                sleep(Duration::from_millis(20));
-            }
+        if self.hidden() {
+            running(self.pid).inspect(|app| _ = app.unhide());
+            wait(Duration::from_secs(1), || !self.hidden());
         }
-        let mut at = CGPoint::new(x as f64, y as f64);
-        let mut size = CGSize::new(w as f64, h as f64);
-        let mut resize = || self.set("AXSize", AXValueType::CGSize, NonNull::from(&mut size).cast());
+        if self.is("AXMinimized") {
+            self.turn("AXMinimized", false);
+            wait(Duration::from_secs(1), || !self.is("AXMinimized"));
+        }
+        if self.is("AXFullScreen") {
+            self.turn("AXFullScreen", false);
+            wait(Duration::from_secs(2), || !self.is("AXFullScreen"));
+            sleep(Duration::from_millis(800)); // it says so before the animation ends, and until then it can't be moved
+        }
+        let resize = || self.set("AXSize", AXValueType::CGSize, [w, h]);
         resize(); // before too: macOS cuts a window that would end outside the screen
-        let moved = self.set("AXPosition", AXValueType::CGPoint, NonNull::from(&mut at).cast());
+        let moved = self.set("AXPosition", AXValueType::CGPoint, [x, y]);
         resize();
         moved
     }
 
     pub fn put_back(&self, before: &Before) {
         self.place(before.frame);
+        if before.full_screen {
+            self.turn("AXFullScreen", true);
+        }
         if before.minimized {
-            self.minimize(true);
+            self.turn("AXMinimized", true);
+        }
+        if before.hidden {
+            running(self.pid).inspect(|app| _ = app.hide());
         }
     }
 
     /// The user is working in it.
     pub fn in_front(&self) -> bool {
+        if self.pid == own_pid() {
+            return foreground_window() == MAIN_WINDOW.load(Relaxed);
+        }
         let app = front_app().filter(|_| FRONT_PID.load(Relaxed) == self.pid);
         app.and_then(|a| attribute_as::<AXUIElement>(&a, "AXFocusedWindow")).is_some_and(|w| w == self.element)
     }
 
-    fn minimize(&self, on: bool) {
-        self.turn(&self.element, "AXMinimized", on);
+    fn hidden(&self) -> bool {
+        running(self.pid).is_some_and(|app| app.isHidden())
     }
 
-    fn turn(&self, el: &AXUIElement, name: &str, on: bool) {
-        if let Some(value) = unsafe { if on { kCFBooleanTrue } else { kCFBooleanFalse } } {
-            unsafe { el.set_attribute_value(&CFString::from_str(name), value) };
-        }
+    fn is(&self, name: &str) -> bool {
+        on_its_thread(self.pid, || attribute_as::<CFBoolean>(&self.element, name).is_some_and(|b| b.as_bool()))
     }
 
-    fn set(&self, name: &str, kind: AXValueType, value: NonNull<c_void>) -> bool {
-        // SAFETY: the callers pass the structure that goes with `kind`.
-        let value = unsafe { AXValue::new(kind, value) };
-        value.is_some_and(|v| unsafe { self.element.set_attribute_value(&CFString::from_str(name), &v) } == AXError::Success)
+    fn turn(&self, name: &str, on: bool) {
+        on_its_thread(self.pid, || switch(&self.element, name, on));
+    }
+
+    fn set(&self, name: &str, kind: AXValueType, value: [i32; 2]) -> bool {
+        on_its_thread(self.pid, || {
+            let mut value = value.map(f64::from);
+            // SAFETY: a CGPoint and a CGSize, the two kinds used, are both made of two f64.
+            let value = unsafe { AXValue::new(kind, NonNull::from(&mut value).cast()) };
+            value.is_some_and(|v| unsafe { self.element.set_attribute_value(&CFString::from_str(name), &v) } == AXError::Success)
+        })
+    }
+}
+
+fn switch(el: &AXUIElement, name: &str, on: bool) {
+    if let Some(value) = unsafe { if on { kCFBooleanTrue } else { kCFBooleanFalse } } {
+        unsafe { el.set_attribute_value(&CFString::from_str(name), value) };
     }
 }
 
@@ -209,13 +254,13 @@ pub fn bring_forward(windows: &[Window]) {
         FRONT_PID.load(Relaxed) == w.pid
     };
     for w in windows.iter().rev() {
-        w.turn(&w.element, "AXMain", true);
-        unsafe { w.element.perform_action(&CFString::from_str("AXRaise")) };
+        w.turn("AXMain", true);
+        on_its_thread(w.pid, || _ = unsafe { w.element.perform_action(&CFString::from_str("AXRaise")) });
         activate(w.pid); // only that window comes forward, not the others of its app, which could cover the one next to it
-        if !arrived(w) {
+        if !arrived(w) && w.pid != own_pid() {
             let app = unsafe { AXUIElement::new_application(w.pid as _) };
             unsafe { app.set_messaging_timeout(0.5) };
-            w.turn(&app, "AXFrontmost", true); // macOS can refuse the first way to an app that isn't the active one
+            switch(&app, "AXFrontmost", true); // macOS can refuse the first way to an app that isn't the active one
             arrived(w);
         }
     }

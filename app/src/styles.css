@@ -248,6 +248,7 @@ select { cursor: pointer; }
 .split-screen { width: 104px; height: 64px; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 3px; }
 .split-screen.big { grid-template: 1fr 1fr / 3fr 2fr; }
 .split-screen.big > :first-child { grid-row: span 2; }
+.split-screen.grid { grid: 1fr 1fr / 1fr 1fr; }
 .split-screen > span { display: grid; place-items: center; border: 1px dashed var(--border); border-radius: 4px; font: 600 12px/1 var(--font); }
 .split-screen > .on { border-style: solid; background: var(--selected); }
 .split-screen img { width: 20px; height: 20px; }
