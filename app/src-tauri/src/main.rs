@@ -17,7 +17,7 @@ use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem,
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, State, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
 
 const DEFAULT_POPUP_HOTKEY: &str = "Ctrl+Shift+Space";
 const DEFAULT_CLIP_HOTKEY: &str = "Ctrl+Alt+V";
@@ -278,6 +278,13 @@ fn lang(store: &Store) -> String {
 
 // ---------- reload: engine, tray menu, global hotkeys ----------
 
+/// Reads a saved shortcut. "Fn+" is ours: the plugin doesn't know it.
+fn parse_shortcut(hotkey: &str) -> Option<Shortcut> {
+    let Some(rest) = hotkey.strip_prefix("Fn+") else { return hotkey.parse().ok() };
+    let shortcut: Shortcut = rest.parse().ok()?;
+    Some(Shortcut::new(Some(shortcut.mods | Modifiers::FN), shortcut.key))
+}
+
 /// Applies the stored library and settings everywhere. Returns ids of phrases and of folders whose hotkey
 /// could not be registered, and the error code if one of the shortcuts in Settings failed.
 fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'static str>)> {
@@ -298,13 +305,16 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
 
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    phrasex_listener::forget_combos();
     if state.recording.load(Relaxed) {
         return Ok((vec![], vec![], None)); // a shortcut field is listening: re-registered when it loses focus
     }
     let mut settings_failed = None;
     let settings = s;
-    let mut register = |hk: &str, code| match hk.parse::<Shortcut>() {
-        Ok(sc) if gs.register(sc).is_ok() => Some(sc.id()),
+    // what the system refuses (it uses the keys itself, or doesn't know Fn) is taken from the keyboard
+    let listen = |hk: &str, sc: Shortcut| (!sc.mods.contains(Modifiers::FN) && gs.register(sc).is_ok()) || phrasex_listener::take_combo(hk);
+    let mut register = |hk: &str, code| match parse_shortcut(hk) {
+        Some(sc) if listen(hk, sc) => Some(sc.id()),
         _ => {
             settings_failed.get_or_insert(code);
             None
@@ -326,7 +336,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
     let entries = store.entries().map_err(err)?;
     for e in entries.clone() {
         let Some(hk) = e.hotkey.filter(|h| !h.is_empty()) else { continue };
-        let Ok(sc) = hk.parse::<Shortcut>() else {
+        let Some(sc) = parse_shortcut(&hk) else {
             failed.push(e.id);
             continue;
         };
@@ -334,7 +344,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
             failed.push(e.id);
         } else if let Some(ids) = map.get_mut(&sc.id()) {
             ids.push(e.id); // shared shortcut: a menu lets the user pick
-        } else if gs.register(sc).is_ok() {
+        } else if listen(&hk, sc) {
             map.insert(sc.id(), vec![e.id]);
         } else {
             failed.push(e.id);
@@ -346,7 +356,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
     let mut failed_folders = Vec::new();
     for f in folders {
         let Some(hk) = f.hotkey.filter(|h| !h.is_empty()) else { continue };
-        let Ok(sc) = hk.parse::<Shortcut>() else {
+        let Some(sc) = parse_shortcut(&hk) else {
             failed_folders.push(f.id);
             continue;
         };
@@ -356,7 +366,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
             failed_folders.push(f.id);
         } else if let Some(list) = map.get_mut(&sc.id()) {
             list.extend(ids.filter(|id| !list.contains(id)).collect::<Vec<_>>());
-        } else if gs.register(sc).is_ok() {
+        } else if listen(&hk, sc) {
             map.insert(sc.id(), ids.collect());
         } else {
             failed_folders.push(f.id);
@@ -646,7 +656,7 @@ fn own_only(store: &Store, entries: &[i64], folders: &[Option<i64>]) -> Res<()> 
 #[tauri::command]
 fn save_entry(app: AppHandle, state: State<AppState>, entry: EntryDto) -> Res<i64> {
     let hotkey = entry.hotkey.trim().to_string();
-    if !hotkey.is_empty() && hotkey.parse::<Shortcut>().is_err() {
+    if !hotkey.is_empty() && parse_shortcut(&hotkey).is_none() {
         return Err("invalid_hotkey".into());
     }
     if !valid_color(&entry.color, true) {
@@ -765,7 +775,7 @@ fn rename_folder(app: AppHandle, state: State<AppState>, id: i64, name: String) 
 #[tauri::command]
 fn set_folder_hotkey(app: AppHandle, state: State<AppState>, id: i64, hotkey: String) -> Res<()> {
     let hotkey = hotkey.trim();
-    if !hotkey.is_empty() && hotkey.parse::<Shortcut>().is_err() {
+    if !hotkey.is_empty() && parse_shortcut(&hotkey).is_none() {
         return Err("invalid_hotkey".into());
     }
     let store = state.store.lock().unwrap();
@@ -815,7 +825,7 @@ fn settings(app: AppHandle, state: State<AppState>) -> Settings {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<()> {
-    let bad = |hk: &str| hk.parse::<Shortcut>().is_err();
+    let bad = |hk: &str| parse_shortcut(hk).is_none();
     let optional = [
         ("shot_area_hotkey", settings.shot_area_hotkey.trim()),
         ("shot_full_hotkey", settings.shot_full_hotkey.trim()),
@@ -1487,11 +1497,32 @@ fn set_no_expand(state: State<AppState>, on: bool) {
     state.no_expand.store(on, Relaxed);
 }
 
+/// A global shortcut was pressed. Call it on the main thread.
+fn hotkey_pressed(app: &AppHandle, shortcut: u32) {
+    let state = app.state::<AppState>();
+    if Some(shortcut) == *state.popup_hotkey.lock().unwrap() {
+        show_popup(app, "phrases");
+    } else if Some(shortcut) == *state.clip_hotkey.lock().unwrap() {
+        show_popup(app, "clips");
+    } else if let Some(area) = state.shot_hotkeys.lock().unwrap().get(&shortcut).copied() {
+        std::thread::spawn(move || phrasex_listener::screenshot(area));
+    } else if Some(shortcut) == *state.split_hotkey.lock().unwrap() {
+        split::pressed(app);
+    } else if let Some(ids) = state.hotkeys.lock().unwrap().get(&shortcut).cloned() {
+        match ids[..] {
+            [] => {} // folder shortcut on a folder with no enabled phrases
+            [id] => insert_phrase(app, id),
+            _ => offer_choice(app, Choice { ids, backspaces: 0, case: Case::AsIs, suffix: String::new() }),
+        }
+    }
+}
+
 /// A shortcut field starts/stops listening: global hotkeys off/on so it can record any combination.
 /// When it stops, a shortcut of the Settings that another program already uses comes back as an error.
 #[tauri::command]
 fn set_recording_hotkey(app: AppHandle, state: State<AppState>, on: bool) -> Res<()> {
     state.recording.store(on, Relaxed);
+    phrasex_listener::record_combos(on);
     let store = state.store.lock().unwrap();
     let (_, _, failed) = reload(&app, &store)?;
     failed.map_or(Ok(()), |code| Err(code.into()))
@@ -1997,22 +2028,7 @@ fn main() {
                     if event.state() != ShortcutState::Pressed {
                         return;
                     }
-                    let state = app.state::<AppState>();
-                    if Some(shortcut.id()) == *state.popup_hotkey.lock().unwrap() {
-                        show_popup(app, "phrases");
-                    } else if Some(shortcut.id()) == *state.clip_hotkey.lock().unwrap() {
-                        show_popup(app, "clips");
-                    } else if let Some(area) = state.shot_hotkeys.lock().unwrap().get(&shortcut.id()).copied() {
-                        std::thread::spawn(move || phrasex_listener::screenshot(area));
-                    } else if Some(shortcut.id()) == *state.split_hotkey.lock().unwrap() {
-                        split::pressed(app);
-                    } else if let Some(ids) = state.hotkeys.lock().unwrap().get(&shortcut.id()).cloned() {
-                        match ids[..] {
-                            [] => {} // folder shortcut on a folder with no enabled phrases
-                            [id] => insert_phrase(app, id),
-                            _ => offer_choice(app, Choice { ids, backspaces: 0, case: Case::AsIs, suffix: String::new() }),
-                        }
-                    }
+                    hotkey_pressed(app, shortcut.id());
                 })
                 .build(),
         )
@@ -2100,6 +2116,15 @@ fn main() {
                     phrasex_listener::make_panel(w, label == "popup");
                 }
             }
+            let presser = handle.clone();
+            phrasex_listener::on_combo(move |hotkey| {
+                if presser.state::<AppState>().recording.load(Relaxed) {
+                    let _ = presser.emit_to("main", "combo", hotkey);
+                } else if let Some(shortcut) = parse_shortcut(&hotkey) {
+                    let app = presser.clone();
+                    let _ = presser.run_on_main_thread(move || hotkey_pressed(&app, shortcut.id()));
+                }
+            });
             let keys = phrasex_listener::start()?;
             let watcher = handle.clone();
             std::thread::spawn(move || run_engine(handle, keys));
@@ -2181,6 +2206,14 @@ mod tests {
         got.sort();
         assert_eq!(got, [1, 2, 3]);
         assert_eq!(super::file_safe("Clienti/Fornitori: 2026"), "Clienti_Fornitori_ 2026");
+    }
+
+    #[test]
+    fn fn_is_not_the_bare_letter() {
+        let id = |hotkey: &str| crate::parse_shortcut(hotkey).map(|s| s.id());
+        assert!(id("Fn+E").is_some() && id("Super+E").is_some());
+        assert!(id("Fn+E") != id("E") && id("Fn+Super+E") != id("Super+E"));
+        assert_eq!(id("Fn+"), None);
     }
 
     #[test]

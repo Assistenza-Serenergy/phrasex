@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { listen } from "@tauri-apps/api/event";
 import { api, type Entry, type Folder, type Library, type Settings, type SyncStatus, type TrashItem } from "./api";
 import { errText, resolveLang, translator, type Key, type T, isMac, local } from "./i18n";
-import { HotkeyInput } from "./HotkeyInput";
+import { HotkeyInput, hotkeyText } from "./HotkeyInput";
 import { exportLibrary, importPicked, IMPORT_ACCEPT, SettingsView } from "./Settings";
 import logo from "../src-tauri/icons/icon.png";
 import { applyTheme } from "./theme";
@@ -1256,7 +1256,7 @@ function TreeFolder({ folder, depth, ...p }: TreeProps & { folder: Folder; depth
           {FolderFill}
           <span className="name">{folder.name}</span>
         </button>
-        {folder.hotkey ? <kbd>{folder.hotkey}</kbd> : null}
+        {folder.hotkey ? <kbd>{hotkeyText(folder.hotkey)}</kbd> : null}
       </div>
       {open ? (
         <>
@@ -1285,7 +1285,7 @@ function EntryRow({ entry, depth, selected, onSelect, attrs, drop, color, t }: E
         {PhraseFill}
         <span className="name">{entry.name || t("unnamed")}</span>
       </button>
-      {entry.trigger ? <kbd>{entry.trigger}</kbd> : entry.hotkey ? <kbd>{entry.hotkey}</kbd> : null}
+      {entry.trigger ? <kbd>{entry.trigger}</kbd> : entry.hotkey ? <kbd>{hotkeyText(entry.hotkey)}</kbd> : null}
     </div>
   );
 }

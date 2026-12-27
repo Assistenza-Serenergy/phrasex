@@ -1,4 +1,5 @@
-import { useRef, type KeyboardEvent } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useEffect, useRef, type KeyboardEvent } from "react";
 import { api } from "./api";
 import { isMac } from "./i18n";
 
@@ -11,8 +12,11 @@ function keyName(code: string) {
   return code;
 }
 
+/** As the keyboard calls the keys. */
+export const hotkeyText = (hotkey: string) => hotkey.replace("Super", isMac ? "Cmd" : "Win");
+
 function shortcutFrom(e: KeyboardEvent): string | null {
-  if (MODIFIER_CODES.has(e.code)) return null;
+  if (!e.code || e.code === "Unidentified" || MODIFIER_CODES.has(e.code)) return null;
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
   const key = keyName(e.code);
   // Without modifiers only function keys and Print Screen make sense as global shortcuts.
@@ -32,17 +36,28 @@ export function HotkeyInput({ value, onChange, onError, leave, placeholder, id }
   id?: string;
 }) {
   const recorded = useRef(false);
+  const input = useRef<HTMLInputElement>(null);
   const record = (shortcut: string) => {
     recorded.current = true;
     onChange(shortcut);
   };
+  const latest = useRef(record);
+  latest.current = record;
+  // Win + a letter, Fn and all the Mac's combinations never get here as keys: the keyboard listener says what was pressed
+  useEffect(() => {
+    const un = listen<string>("combo", (ev) => {
+      if (document.activeElement === input.current) latest.current(ev.payload);
+    });
+    return () => void un.then((f) => f());
+  }, []);
   return (
     <input
+      ref={input}
       id={id}
       className="hotkey"
       readOnly
       data-noexpand
-      value={isMac ? value.replace("Super", "Cmd") : value}
+      value={hotkeyText(value)}
       // global shortcuts would swallow the combination: switch them off while recording
       onFocus={() => {
         recorded.current = false;

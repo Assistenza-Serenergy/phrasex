@@ -2,11 +2,13 @@
 
 #[cfg(windows)]
 mod clipimg;
+mod combo;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(windows)]
 mod win;
 
+pub use combo::{forget_combos, on_combo, record_combos, take_combo};
 #[cfg(target_os = "macos")]
 pub use mac::*;
 #[cfg(windows)]

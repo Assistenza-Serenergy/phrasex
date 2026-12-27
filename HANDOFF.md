@@ -96,6 +96,11 @@ Mac, and each must be able to do everything, the other system's version included
   Windows: 10 and 11 have invisible borders (`outer` / `seen`); an administrator's window is refused, and the panel says so.
 - Shortcut fields: all the global shortcuts are off while one has the focus, so in Settings it is left by itself when the keys
   are released (`leave`); before 0.3.4 a new shortcut seemed dead until the user clicked elsewhere.
+- Shortcuts the system refuses or doesn't know (`combo.rs`): Win + a letter Windows uses itself (all but Win+L), Fn + a letter on
+  a Mac. `reload` tries the normal registration first, then `take_combo`: the keyboard listener swallows them. While a shortcut
+  field has the focus the listener also tells it what was pressed (event "combo"), so on a Mac any one of Fn, Ctrl, Option and
+  Cmd + a letter can be recorded, Cmd+C included. On Windows Fn can't work: the keyboard keeps it to itself. In password fields
+  of a Mac the ones with Fn don't arrive (they need the listener).
 - Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; only "Aggiorna" in the
   toolbar says that there is one (the user doesn't want red dots, nor explanations next to the button).
 - Theme: system / light / dark (`data-theme` on <html> + window setTheme).

@@ -5,7 +5,7 @@
 
 use phrasex_engine::Key;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering::Relaxed};
 use std::sync::{mpsc, OnceLock};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
@@ -76,6 +76,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         // Our own output is tagged: never feed it back. Other tools' input (on-screen keyboard,
         // dictation, remote desktop) counts as typing.
         if k.dwExtraInfo != OWN_INPUT_TAG {
+            if combo(k.vkCode) {
+                return 1;
+            }
             if k.vkCode == VK_PACKET as u32 {
                 // Unicode injected by another tool: the character is in the scan code.
                 if let Some(Ok(c)) = char::decode_utf16([k.scanCode as u16]).next() {
@@ -85,8 +88,40 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
                 return 1; // swallowed: replaced by its capital
             }
         }
+    } else if code == HC_ACTION as i32 {
+        let _ = COMBO_KEY.compare_exchange((*(lp as *const KBDLLHOOKSTRUCT)).vkCode, 0, Relaxed, Relaxed);
     }
     CallNextHookEx(null_mut(), code, wp, lp)
+}
+
+/// The letter pressed with Win that is still down: Windows repeats it.
+static COMBO_KEY: AtomicU32 = AtomicU32::new(0);
+
+/// Win + a letter or digit: true when it is one of our shortcuts, so Windows must not see it.
+unsafe fn combo(vk: u32) -> bool {
+    let down = |v: VIRTUAL_KEY| GetAsyncKeyState(v as i32) < 0;
+    if !matches!(vk, 0x30..=0x39 | 0x41..=0x5A) || !(down(VK_LWIN) || down(VK_RWIN)) {
+        return false;
+    }
+    let mut name = String::new();
+    for (v, text) in [(VK_CONTROL, "Ctrl+"), (VK_MENU, "Alt+"), (VK_SHIFT, "Shift+")] {
+        if down(v) {
+            name += text;
+        }
+    }
+    name += "Super+";
+    name.push(vk as u8 as char);
+    let again = COMBO_KEY.swap(vk, Relaxed) == vk;
+    if !crate::combo::pressed(name, again) {
+        return false;
+    }
+    if !again {
+        // Win pressed and released alone opens Start: a key that means nothing, in between, says it wasn't alone
+        const NO_KEY: VIRTUAL_KEY = 0xE8;
+        send_input(&[key(NO_KEY, 0, 0), key(NO_KEY, 0, KEYEVENTF_KEYUP)]);
+        send(Key::Reset);
+    }
+    true
 }
 
 unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {

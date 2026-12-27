@@ -297,6 +297,11 @@ unsafe extern "C-unwind" fn on_event(_: CGEventTapProxy, kind: CGEventType, even
         send(Key::Reset); // a click usually moves the caret
         return pass;
     }
+    if combo(key) {
+        ACCENT.store(0, Relaxed);
+        send(Key::Reset);
+        return null_mut();
+    }
     // Locked until the key is sent: when HoldKeys::start returns, every key that got past it is already in the channel.
     let mut held = HELD.lock().unwrap_or_else(|p| p.into_inner());
     if hold(&mut held, key) {
@@ -321,6 +326,30 @@ unsafe extern "C-unwind" fn on_event(_: CGEventTapProxy, kind: CGEventType, even
     keys.into_iter().for_each(send);
     drop(held);
     pass
+}
+
+/// The letters and digits by key code, as the browser part names the keys (where they are on a US keyboard).
+const KEYS: &[u8; 47] = b"ASDFHGZXCV.BQWERYT123465.97.80.OU.IP.LJ.K....NM";
+
+/// Fn, Ctrl, Option or Cmd + a letter or digit: true when it is one of our shortcuts, so no other program must see it.
+fn combo(key: &CGEvent) -> bool {
+    let event = Some(key);
+    let code = CGEvent::integer_value_field(event, CGEventField::KeyboardEventKeycode);
+    let Some(&letter) = usize::try_from(code).ok().and_then(|c| KEYS.get(c)).filter(|l| **l != b'.') else { return false };
+    let flags = CGEvent::flags(event);
+    let mods = [
+        (CGEventFlags::MaskSecondaryFn, "Fn+"),
+        (CGEventFlags::MaskControl, "Ctrl+"),
+        (CGEventFlags::MaskAlternate, "Alt+"),
+        (CGEventFlags::MaskShift, "Shift+"),
+        (CGEventFlags::MaskCommand, "Super+"),
+    ];
+    let mut name: String = mods.iter().filter(|(flag, _)| flags.contains(*flag)).map(|(_, text)| *text).collect();
+    if name.is_empty() {
+        return false;
+    }
+    name.push(letter as char);
+    crate::combo::pressed(name, CGEvent::integer_value_field(event, CGEventField::KeyboardEventAutorepeat) != 0)
 }
 
 #[link(name = "Carbon", kind = "framework")]
@@ -747,7 +776,7 @@ const PASTE_MIN_CHARS: usize = 2;
 /// Waits (max 1 s) until Cmd/Ctrl/Option/Shift are released, so typed text is not read as shortcuts.
 fn wait_modifiers_released() {
     let start = Instant::now();
-    let mods = CGEventFlags::MaskCommand | CGEventFlags::MaskControl | CGEventFlags::MaskAlternate | CGEventFlags::MaskShift;
+    let mods = CGEventFlags::MaskCommand | CGEventFlags::MaskControl | CGEventFlags::MaskAlternate | CGEventFlags::MaskShift | CGEventFlags::MaskSecondaryFn;
     while CGEventSource::flags_state(CGEventSourceStateID::HIDSystemState).intersects(mods) && start.elapsed() < Duration::from_secs(1) {
         sleep(Duration::from_millis(10));
     }
@@ -1052,6 +1081,11 @@ pub fn open_url(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn letters_by_key_code() {
+        assert_eq!([0, 14, 23, 40, 46].map(|c| KEYS[c]), *b"AE5KM"); // kVK_ANSI_A, E, 5, K, M
+    }
 
     #[test]
     fn keys_as_the_engine_wants_them() {
