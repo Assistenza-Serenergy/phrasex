@@ -10,8 +10,9 @@ Mac, and each must be able to do everything, the other system's version included
 - Italian, short answers (≤10 lines), first line = concrete action, plain words, no AI slop in UI texts.
 - After each group of changes: commit + push on main, then build + reinstall — unless the user says to hold commits.
 - **No GUI tests / computer use on the user's PC** unless they ask; verify with tests, typecheck, build, and the
-  screenshot mode below (fake backend in the browser pane). On the user's Mac instead (Dec 27, 2026) install and try there every
-  time it helps, without asking, with the screen unlocked: own test documents only, the clipboard and the settings left as they were.
+  screenshot mode below (fake backend in the browser pane). On the user's Mac instead (Dec 27, 2026) install and try there when
+  it helps, without asking, with the screen unlocked: own test documents only, the clipboard and the settings left as they were.
+  The app is tried only there, on that Mac's macOS, and little: too many trials annoy the user. Never start the ones on GitHub's Macs.
 - Ask before anything outward-facing (GitHub Release, website wording about data, privacy page).
 - Clean-room: behaviour like PhraseExpress, never its code/assets/texts/trade dress. No elevation tricks
   (the UAC secure desktop can't be typed into).
@@ -27,7 +28,7 @@ Mac, and each must be able to do everything, the other system's version included
   polled in watch_clipboard: taskkill can't stop an elevated app), runs the newest *-setup.exe /S, restarts it,
   writes scripts/reinstall.log. Processes started by Claude are MSIX-sandboxed: real AppData/registry only via explorer.exe.
 - Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, push, wait for the "Mac" and
-  "Windows" actions of that commit, merge on main, if it changes something for the Mac do the trials too (see "macOS"), ask the user, then `gh workflow run release.yml -f notes="..."` from either computer: it
+  "Windows" actions of that commit, merge on main, ask the user, then `gh workflow run release.yml -f notes="..."` from either computer: it
   runs `scripts/release.py` on GitHub (takes both installers from the actions, signs the updates, uploads them with latest.json). The app checks
   `releases/latest/download/latest.json` at start and shows "Aggiorna".
 - After icon changes: `touch app/src-tauri/build.rs app/src-tauri/src/main.rs`. Logo: `app/make-icons.py`
@@ -104,9 +105,8 @@ Mac, and each must be able to do everything, the other system's version included
 - Type check from Windows: `cargo check --workspace --tests --target aarch64-apple-darwin` with
   CC/AR/SDKROOT pointing to stand-ins (C code is not compiled by a check). The rest runs on GitHub's Macs:
   `.github/workflows/mac.yml` ("Mac", at every push on main that touches more than docs) runs the tests and builds the
-  universal app (macOS 13.3+, Intel and Apple; the user doesn't need older ones). The trials are only for a version about to be
-  published that changes something for the Mac (user's choice): `gh workflow run mac.yml` once the build of the push is over, and
-  read the results. They try it on macOS 15 (Intel), 26 and 27 (Apple) with `scripts/mac-try.sh`: installs it, types in TextEdit, Terminal and password fields, uses the windows with
+  universal app (macOS 13.3+, Intel and Apple; the user doesn't need older ones). The trials there start only by hand
+  (`gh workflow run mac.yml`) and only if the user asks: they don't want them any more. They try it on macOS 15 (Intel), 26 and 27 (Apple) with `scripts/mac-try.sh`: installs it, types in TextEdit, Terminal and password fields, uses the windows with
   the mouse (`scripts/mac-hand.swift`), updates it, takes the permission away; compares the text and takes pictures.
   Artifacts: `phrasex-mac` (image + update archive), `try-<mac>` (results.txt, pictures, log). The app is kept in the cache:
   a push that changes only the tests doesn't build it again. A new push stops the run before it.

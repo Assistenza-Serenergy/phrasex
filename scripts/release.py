@@ -1,6 +1,5 @@
 """Publishes the installers as a GitHub Release for the auto-update. Run by the "Release" action (.github/workflows/release.yml).
 First: push, and wait for the "Mac" and "Windows" actions of that commit (they start by themselves).
-If it changes something for the Mac, also: gh workflow run mac.yml   -- the trials on GitHub's Macs; read their results.
 Usage: python scripts/release.py "short notes" [--windows-only]   -- outward-facing: only when the user said yes."""
 import datetime, json, pathlib, shutil, subprocess, sys
 

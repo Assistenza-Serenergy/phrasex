@@ -1,5 +1,5 @@
 # Builds the Mac installer at every push. Started by hand it also tries it on real Macs (GitHub's: free for public
-# repositories), before publishing a version that changes something for the Mac:
+# repositories): only if the user asks.
 #   gh workflow run mac.yml      -- when the build of the push is over: a new run stops the one before it
 # The Windows installer is built on the PC with scripts/build.sh.
 # The secrets come from scripts/mac-secrets.sh. Without them it is only a trial: no Google sign-in, and a certificate
