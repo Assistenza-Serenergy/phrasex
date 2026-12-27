@@ -23,4 +23,4 @@ cargo test --workspace
 sh scripts/build.sh      # signed installer: target/release/bundle/nsis/Phrase X_<version>_x64-setup.exe
 ```
 `scripts/build.sh` needs the update signing key in `%USERPROFILE%\.tauri\phrasex-updater.key`.
-Both installers also come from the "Windows" and "Mac" actions; `scripts/mac-secrets.sh` gives it the Google files and the certificate, once.
+The Windows installer also comes from the "Windows" action; the Mac app is built on a Mac with `sh scripts/mac-build.sh`.

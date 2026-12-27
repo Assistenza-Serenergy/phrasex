@@ -8,11 +8,11 @@ Parla in italiano, in breve. Leggi prima `HANDOFF.md`: valgono le sue regole.
 - Fai tu le prove, con lo schermo sbloccato e solo su documenti e frasi di prova. Le frasi vere non si modificano, non si cancellano
   e non si copiano nei risultati. Alla fine appunti, scorciatoie e impostazioni tornano com'erano.
 - Annota tutte le prove, poi correggi. Ripeti solo quelle andate male: troppe prove danno fastidio.
-- Password, permessi e portachiavi li conferma l'utente. Mai `scripts/mac-try.sh`, mai le prove sui Mac di GitHub.
+- Password, permessi e portachiavi li conferma l'utente. GitHub non compila e non prova più niente per Mac: si fa tutto qui.
 - Se una cosa non la puoi provare da solo (per esempio il tasto Fn vero), chiedi all'utente di premere, una prova alla volta.
 
 ## 1. Compila e installa la 0.4.5 su questo Mac
-L'utente vuole che Phrase X si possa compilare anche qui, senza aspettare ogni volta GitHub. Lo fa `sh scripts/mac-build.sh`.
+L'utente vuole che Phrase X si possa compilare anche qui, e che GitHub non la compili più. Lo fa `sh scripts/mac-build.sh`.
 1. `git pull` nella cartella del progetto. Se mancano Xcode command line tools, Rust o Node 24, installali come dice `HANDOFF.md`.
 2. Lancia `sh scripts/mac-build.sh`. Servono tre file, che l'utente pensa siano già su questo Mac: il certificato (nel portachiavi con
    il nome «Phrase X», oppure `~/.tauri/phrasex-mac.p12`), `app/src-tauri/google-oauth.json` e `app/src-tauri/firebase.json`. Se ne manca
@@ -21,8 +21,8 @@ L'utente vuole che Phrase X si possa compilare anche qui, senza aspettare ogni v
    copialo al suo posto. Non mostrare mai il contenuto e non metterli mai su GitHub, che è pubblico. Non creare un certificato nuovo:
    macOS toglierebbe il permesso.
 4. Se non ci sono, di' all'utente quali mancano: sono sul PC Windows, in `%USERPROFILE%\.tauri` e in `app\src-tauri` del progetto, e li
-   deve passare lui, una volta sola. Intanto fai le prove con l'app dell'azione «Mac» di GitHub
-   (`gh run list --limit 4`, poi `gh run download <numero> --name phrasex-mac`), che è già firmata.
+   deve passare lui, una volta sola. Senza non si può pubblicare. Intanto fai le prove con l'ultima 0.4.5 compilata da GitHub, già
+   firmata: `gh run download 52122567093 --name phrasex-mac --dir ~/Downloads/phrasex-045`.
 5. Alla prima firma macOS chiede la password del Mac: la scrive l'utente e sceglie «Consenti sempre».
 6. Chiudi Phrase X, copia `~/Library/Application Support/PhraseX` sulla Scrivania, sostituisci l'app in Applicazioni con quella
    compilata (lo script ne scrive il percorso alla fine) e aprila. È normale che il portachiavi chieda la password una volta.
@@ -72,12 +72,13 @@ Se l'app si chiude o si blocca:
 ## 4. Quando è tutto a posto
 1. Cancella le frasi e i file di prova e la copia dei dati sulla Scrivania, rimetti le impostazioni com'erano.
 2. Di' all'utente com'è andata, in poche righe, e chiedi se pubblicare. Non pubblicare senza il suo sì.
-3. Con il suo sì pubblica. L'app per tutti (Mac Intel e Apple, e Windows) la compila GitHub: le azioni «Mac» e «Windows» dell'ultimo
-   commit devono essere finite bene, e dopo quel commit non ci devono essere altri push.
+3. Prepara l'app per tutti i Mac (Intel e Apple): `sh scripts/mac-build.sh --publish`. Fa passare i test, compila e la lascia in una
+   bozza di release, che nessuno vede. Vuole tutto già su `main`. Se poi fai un altro push, rilancialo.
+4. Con il sì dell'utente, e quando l'azione «Windows» dello stesso commit è finita bene (`gh run list --limit 4`), pubblica:
 
        gh workflow run release.yml -f notes="- Ctrl+Z (Cmd+Z su Mac) annulla ogni modifica fatta in Phrase X, anche alle scorciatoie e alle impostazioni. Ctrl+Y (Cmd+Maiusc+Z) la rifà.
        - Windows: scorciatoie con Fn + una lettera sui portatili MSI.
        - Le scorciatoie della ricerca e degli appunti si possono togliere."
 
-4. Controlla che la release v0.4.5 abbia i file per Windows e per Mac e `latest.json`.
-5. Togli questo file da GitHub: `git rm MAC.md`, in `HANDOFF.md` metti 0.4.5 come versione corrente, commit e push su `main`.
+5. Controlla che la release v0.4.5 abbia i file per Windows e per Mac e `latest.json`.
+6. Togli questo file da GitHub: `git rm MAC.md`, in `HANDOFF.md` metti 0.4.5 come versione corrente, commit e push su `main`.

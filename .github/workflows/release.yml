@@ -1,5 +1,6 @@
 # Publishes the version on main as a GitHub Release, from any computer:
 #   gh workflow run release.yml -f notes="what is new"      -- only when the user said yes
+# First the Mac app has to be left in a draft release, from the Mac: sh scripts/mac-build.sh --publish
 # The key that signs the updates comes from the secrets (scripts/mac-secrets.sh).
 name: Release
 on:

@@ -1,5 +1,5 @@
 # Builds the Windows installer, so that a release can be made from any computer. scripts/release.py signs its update there.
-# The Google files come from the same secrets as for the Mac (scripts/mac-secrets.sh).
+# The Google files come from the secrets (scripts/mac-secrets.sh). The Mac app is built on the user's Mac: scripts/mac-build.sh.
 name: Windows
 on:
   workflow_dispatch:

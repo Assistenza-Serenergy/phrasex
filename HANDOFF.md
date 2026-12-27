@@ -12,7 +12,7 @@ Mac, and each must be able to do everything, the other system's version included
 - **No GUI tests / computer use on the user's PC** unless they ask; verify with tests, typecheck, build, and the
   screenshot mode below (fake backend in the browser pane). On the user's Mac instead (Dec 27, 2026) install and try there when
   it helps, without asking, with the screen unlocked: own test documents only, the clipboard and the settings left as they were.
-  The app is tried only there, on that Mac's macOS, and little: too many trials annoy the user. Never start the ones on GitHub's Macs.
+  The app is tried only there, on that Mac's macOS, and little: too many trials annoy the user.
 - Ask before anything outward-facing (GitHub Release, website wording about data, privacy page).
 - Clean-room: behaviour like PhraseExpress, never its code/assets/texts/trade dress. No elevation tricks
   (the UAC secure desktop can't be typed into).
@@ -27,9 +27,10 @@ Mac, and each must be able to do everything, the other system's version included
   (absolute path; a relative one does nothing). reinstall.cmd asks the app to quit (`%APPDATA%\PhraseX\quit-request`,
   polled in watch_clipboard: taskkill can't stop an elevated app), runs the newest *-setup.exe /S, restarts it,
   writes scripts/reinstall.log. Processes started by Claude are MSIX-sandboxed: real AppData/registry only via explorer.exe.
-- Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, push, wait for the "Mac" and
-  "Windows" actions of that commit, merge on main, ask the user, then `gh workflow run release.yml -f notes="..."` from either computer: it
-  runs `scripts/release.py` on GitHub (takes both installers from the actions, signs the updates, uploads them with latest.json). The app checks
+- Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, push on main; on the Mac
+  `sh scripts/mac-build.sh --publish` (runs the tests, builds for every Mac, leaves the app in a draft release); wait for the "Windows"
+  action of the same commit; ask the user; then `gh workflow run release.yml -f notes="..."` from either computer: `scripts/release.py`
+  takes the two apps, signs the updates, adds latest.json and publishes the draft. No push in between: both must be of the last commit. The app checks
   `releases/latest/download/latest.json` at start and shows "Aggiorna".
 - After icon changes: `touch app/src-tauri/build.rs app/src-tauri/src/main.rs`. Logo: `app/make-icons.py`
   (user's choice "B": glossy black bubble with the X Holding X from app/x-mark.png); `python scripts/icon-preview.py`
@@ -42,17 +43,17 @@ Mac, and each must be able to do everything, the other system's version included
 
 ## Two computers
 - Always `git pull` before starting and commit + push when done: the other computer has only what is on GitHub.
-- GitHub builds both installers at every push (`.github/workflows/mac.yml`, `windows.yml`; artifacts `phrasex-mac`,
-  `phrasex-windows`) and runs the tests on both systems, so the Mac can change, build and release the Windows version too.
-- Releases are made on GitHub, where the Google files, the certificate and the updater key are Actions secrets. The originals are
-  on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
+- GitHub builds the Windows installer at every push (`.github/workflows/windows.yml`, artifact `phrasex-windows`) and runs the tests
+  there, so the Mac can change, build and release the Windows version too. The Mac app is built only on the user's Mac (user's
+  choice, Dec 27, 2026): GitHub's Macs aren't used any more, not even for the tests.
+- Releases are signed on GitHub, where the Google files and the updater key are Actions secrets. The originals, with the certificate,
+  are on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
 - Setting up the Mac: Xcode command line tools, Rust (rustup), Node 24, `gh auth login -s workflow` (the user signs in; without
   that scope a push that touches the actions is refused), clone, `npm ci` in app/. Tests and typecheck as above, with the Mac's PATH.
 - To try the app on the Mac build it there with `sh scripts/mac-build.sh` (only for that Mac's processor). It needs the certificate and
   the two Google files on the Mac, or the permission and the Google sign-in would be lost: it stops and says which one is missing.
-  Without them take the app from the "Mac" action (`gh run download <run> --name phrasex-mac`).
-- `win.rs` isn't compiled on a Mac, nor `mac.rs` on Windows: what they say is known only after the actions.
-- Never run `scripts/mac-try.sh` on the user's Mac: it writes in the permissions database and fills the app with its own phrases.
+- `win.rs` isn't compiled on a Mac: the "Windows" action does it. `mac.rs` isn't on Windows: there only the type check (see "macOS").
+  After a change to it from Windows, say what the Mac has to run: `cargo test --workspace` and the build.
 
 ## Code map
 - `crates/engine` — typing buffer, triggers (case adapt, undo data; `reload` in main.rs forces every phrase to
@@ -116,18 +117,11 @@ Mac, and each must be able to do everything, the other system's version included
 ## macOS
 - User's wishes: free (no Apple Developer account), and it must look and work exactly as on Windows.
 - Type check from Windows: `cargo check --workspace --tests --target aarch64-apple-darwin` with
-  CC/AR/SDKROOT pointing to stand-ins (C code is not compiled by a check). The rest runs on GitHub's Macs:
-  `.github/workflows/mac.yml` ("Mac", at every push on main that touches more than docs) runs the tests and builds the
-  universal app (macOS 13.3+, Intel and Apple; the user doesn't need older ones). The trials there start only by hand
-  (`gh workflow run mac.yml`) and only if the user asks: they don't want them any more. They try it on macOS 15 (Intel), 26 and 27 (Apple) with `scripts/mac-try.sh`: installs it, types in TextEdit, Terminal and password fields, uses the windows with
-  the mouse (`scripts/mac-hand.swift`), updates it, takes the permission away; compares the text and takes pictures.
-  Artifacts: `phrasex-mac` (image + update archive), `try-<mac>` (results.txt, pictures, log). The app is kept in the cache:
-  a push that changes only the tests doesn't build it again. A new push stops the run before it.
-- Until `scripts/mac-secrets.sh` is run the build is a trial (`...-trial` in the names, refused by release.py): certificate
-  and update key made on the spot, no Google sign-in, updates looked for on the Mac itself (so "Aggiorna" can be tried).
+  CC/AR/SDKROOT pointing to stand-ins (C code is not compiled by a check). The rest runs on the
+  user's Mac: `cargo test --workspace` and `scripts/mac-build.sh` (macOS 13.3+, Intel and Apple; the user doesn't need older ones).
 - Signature: free self-signed certificate `%USERPROFILE%\.tauri\phrasex-mac.p12` (the user must keep a backup). It is always the
   same one, so the permission survives the updates; with an ad-hoc signature macOS would ask again each time.
-  `scripts/mac-secrets.sh` makes it and uploads it to the Actions secrets with the Google files: only the user runs it.
+  `mac-build.sh` knows its fingerprint and refuses any other. `scripts/mac-secrets.sh` gives GitHub the other files: only the user runs it.
   The updates are signed by the "Release" action: the updater key is among the Actions secrets (user's choice, no USB sticks), so
   whoever can write to the repository can publish an update. Keep the account safe and add no collaborators lightly.
 - Install: `curl -fsSL https://assistenza-serenergy.github.io/phrasex/mac.sh | bash` (`docs/mac.sh`: online once it is on
@@ -139,11 +133,11 @@ Mac, and each must be able to do everything, the other system's version included
   Phrase X with + and must choose to override the protections. With "Choose Apps" macOS says the permission is there but no
   key arrives: `permission_missing` tells the two apart. Without it a bar under the toolbar says what to do ("Dai il
   permesso" opens the right page). On 27.3 the menu bar shows a mark while Phrase X runs; the live activity can be turned
-  off there, with the i next to its name. GitHub's Macs stop at 27.0.1: the 27.3 steps come from Apple's guide
+  off there, with the i next to its name. The 27.3 steps come from Apple's guide
   (support.apple.com/149699) and other apps, not tried here. The user's Mac went from 27.2 to 27.3.1: the permission stayed.
 - `mac.rs`: event tap, own keys tagged as on Windows, terminals typed. Popup and form are non-activating panels
   (`make_panel`), so the user's app stays the active one. In the Dock only while the main window is open.
-- Learnt on GitHub's Macs: when another program sends a key, the text inside the event has the Shift and Option of the key
+- Learnt on GitHub's Macs, used up to 0.4.4: when another program sends a key, the text inside the event has the Shift and Option of the key
   before, and the layout that was there when that program started; so `text_of` works it out from the layout's table (`LAYOUT`,
   read on the main thread: an app that asks for the layout, or for the characters of an NSEvent, on another thread is closed by
   macOS, while the same code in a program without windows works). Real keys always have the right text. Our Cmd+V presses and
