@@ -2,7 +2,7 @@
 
 Open-source text expander (clean-room alternative to PhraseExpress) for X Holding. MIT, no limits, IT/EN UI.
 Public repo https://github.com/Assistenza-Serenergy/phrasex (gh logged in as Assistenza-Serenergy), branch main,
-GitHub Pages from /docs (website + privacy). Current version 0.3.5, published as a GitHub Release (Windows and Mac).
+GitHub Pages from /docs (website + privacy). Current version 0.4.0, published as a GitHub Release (Windows and Mac).
 Same code for Windows and macOS, all on `main`. The user works on it from two main computers, this Windows PC and a
 Mac, and each must be able to do everything, the other system's version included (see "Two computers").
 
