@@ -555,15 +555,19 @@ halves() { # same height, same width, one ends where the other starts
   where | awk -F, 'NF == 8 && $2 == $4 && $6 == $8 && ($1 + $5 == $3 || $3 + $7 == $1) && ($5 - $7) ^ 2 <= 1 { print "yes" }'
 }
 split() { press 'key code 20 using {control down, option down}' 3; }
+in_use() { events 'get value of attribute "AXTitle" of (value of attribute "AXFocusedWindow" of process "TextEdit")'; }
+close
 echo seconda > "$HOME/seconda.txt"
-open -a TextEdit "$HOME/seconda.txt"
+open -a TextEdit "$HOME/seconda.txt" "$doc" # together: then the one in use may not be above the other
 sleep 4
+used=$(in_use)
 before=$(where)
 split
 shot split-panel
 press 'key code 36' 3
 shot split
 check "two windows side by side" yes "$(halves)" || say "        $(where)"
+check "the window in use is the first" "$used" "$(in_use)"
 types "typing in the first of the two" "btw" "by the way"
 split
 check "the windows back where they were" "$before" "$(where)"

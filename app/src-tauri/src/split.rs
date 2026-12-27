@@ -41,7 +41,11 @@ pub fn pressed(app: &AppHandle) {
         if phrasex_listener::permission_missing() {
             return crate::show_main(&app); // it says what to do
         }
-        let windows = phrasex_listener::open_windows();
+        let mut windows = phrasex_listener::open_windows();
+        // the one in use isn't always above the others: several documents opened at once, windows that stay on top
+        if let Some(i) = windows.iter().position(|w| w.window.in_front()) {
+            windows[..=i].rotate_right(1);
+        }
         let b64 = base64::engine::general_purpose::STANDARD;
         let shown: Vec<_> = windows
             .iter()
