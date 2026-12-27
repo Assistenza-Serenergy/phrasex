@@ -157,11 +157,13 @@ impl Window {
 
 /// Puts the windows above all the others; the first one gets the keyboard.
 pub fn bring_forward(windows: &[Window]) {
-    for w in windows.iter().rev() {
-        unsafe { SetWindowPos(w.hwnd(), HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
-    }
-    if let Some(first) = windows.first() {
-        force_foreground(first.0);
+    let Some(first) = windows.first() else { return };
+    force_foreground(first.0);
+    for pair in windows.windows(2) {
+        // each right behind the one before: Windows lets nobody but the program in use go above the window in use
+        let on_top = unsafe { GetWindowLongPtrW(pair[0].hwnd(), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST != 0;
+        let after = if on_top { HWND_TOP } else { pair[0].hwnd() }; // behind one that always stays on top it would become like it
+        unsafe { SetWindowPos(pair[1].hwnd(), after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) };
     }
 }
 
@@ -214,12 +216,16 @@ mod tests {
         for (w, to) in windows.iter().zip(places) {
             assert!(w.place(to));
         }
-        bring_forward(&windows);
-        sleep(Duration::from_millis(500));
+        for used in &windows {
+            force_foreground(used.0); // whichever the user was in
+            sleep(Duration::from_millis(300));
+            bring_forward(&windows);
+            sleep(Duration::from_millis(300));
+            assert!(windows[0].in_front());
+            let order: Vec<_> = open_windows().into_iter().map(|w| w.title).filter(|t| titles.contains(&t.as_str())).collect();
+            assert_eq!(order, titles, "the first above the others");
+        }
         assert_eq!(windows.iter().map(|w| w.frame().unwrap()).collect::<Vec<_>>(), places, "without holes: the invisible borders count");
-        assert!(windows[0].in_front());
-        let order: Vec<_> = open_windows().into_iter().map(|w| w.title).filter(|t| titles.contains(&t.as_str())).collect();
-        assert_eq!(order, titles, "the first above the others");
 
         windows.iter().zip(&before).for_each(|(w, b)| w.put_back(b));
         sleep(Duration::from_millis(500));
