@@ -83,6 +83,9 @@ Mac, and each must be able to do everything, the other system's version included
 - Expansion also works in our main window except in fields with `data-noexpand`.
 - Run as administrator: Task Scheduler task "Phrase X" (one UAC prompt to create/delete); normal starts run the task.
   Phrase X then runs elevated, so computer use can't click in it (UIPI).
+- Undo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z; Cmd on a Mac): `Undo` in main.rs keeps library, trash and settings before each change (`remember`);
+  not "run as administrator". `undo_group` makes one step of several calls (a group moved). In a text field its own undo comes first
+  (`typedIn` in App.tsx), so what the app writes in a field goes through `execCommand`. Changes from another computer empty the steps.
 - Trash: JSON snapshot per deletion, restore into the original parent, purged after 30 days.
 - Clipboard history: text and images (PNG, max 20 images of 200 items); password-manager content skipped.
 - Screenshots: two shortcuts in Settings > Generale (`shot_area_hotkey`, `shot_full_hotkey`, "" = off, local to each computer);
@@ -100,7 +103,9 @@ Mac, and each must be able to do everything, the other system's version included
 - Shortcuts the system refuses or doesn't know (`combo.rs`): Win + a letter Windows uses itself (all but Win+L), Fn + a letter on
   a Mac. `reload` tries the normal registration first, then `take_combo`: the keyboard listener swallows them. While a shortcut
   field has the focus the listener also tells it what was pressed (event "combo"), so on a Mac any one of Fn, Ctrl, Option and
-  Cmd + a letter can be recorded, Cmd+C included. On Windows Fn can't work: the keyboard keeps it to itself. In password fields
+  Cmd + a letter can be recorded, Cmd+C included. On Windows Fn works only on
+  MSI laptops (`win_fn.rs`: they say through WMI that it was pressed, not when it is released, so it counts for the next key
+  only); elsewhere the keyboard keeps it to itself. In password fields
   of a Mac the ones with Fn don't arrive (they need the listener).
 - Windows: `device_event_filter(Always)` must stay, or the keyboard hook gets no key while one of our windows is in front.
 - Updates: looked for at start, every 6 hours and from Settings > Aggiornamenti; only "Aggiorna" in the

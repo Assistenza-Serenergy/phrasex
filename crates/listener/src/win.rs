@@ -15,6 +15,7 @@ use windows_sys::Win32::System::DataExchange::*;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Memory::*;
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::SystemInformation::GetTickCount;
 use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
 use windows_sys::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -22,6 +23,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 #[path = "win_split.rs"]
 mod split;
+#[path = "win_fn.rs"]
+mod fn_key;
 pub use split::*;
 
 static TX: OnceLock<mpsc::Sender<Key>> = OnceLock::new();
@@ -57,6 +60,7 @@ pub fn start() -> Result<mpsc::Receiver<Key>, String> {
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {}
     });
     ready_rx.recv().map_err(|e| e.to_string())??;
+    fn_key::watch();
     Ok(rx)
 }
 
@@ -94,35 +98,54 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         if vk == COMBO_KEY.load(Relaxed) || vk == VK_LWIN as u32 || vk == VK_RWIN as u32 {
             COMBO_KEY.store(0, Relaxed);
         }
+        if vk == FN_KEY.load(Relaxed) {
+            FN_KEY.store(0, Relaxed);
+        }
     }
     CallNextHookEx(null_mut(), code, wp, lp)
 }
 
 /// The letter pressed with Win that is still down: Windows repeats it.
 static COMBO_KEY: AtomicU32 = AtomicU32::new(0);
+/// The same with Fn, and when it last came (GetTickCount): if its release gets lost the letter must work again.
+static FN_KEY: AtomicU32 = AtomicU32::new(0);
+static FN_KEY_AT: AtomicU32 = AtomicU32::new(0);
 
-/// Win + a letter or digit: true when it is one of our shortcuts, so Windows must not see it.
+/// Win or Fn + a letter or digit: true when it is one of our shortcuts, so Windows must not see it.
 unsafe fn combo(vk: u32) -> bool {
     let down = |v: VIRTUAL_KEY| GetAsyncKeyState(v as i32) < 0;
-    if !matches!(vk, 0x30..=0x39 | 0x41..=0x5A) || !(down(VK_LWIN) || down(VK_RWIN)) {
+    if matches!(vk as VIRTUAL_KEY, VK_LSHIFT | VK_RSHIFT | VK_LCONTROL | VK_RCONTROL | VK_LMENU | VK_RMENU | VK_LWIN | VK_RWIN) {
+        return false;
+    }
+    let now = GetTickCount();
+    let last = FN_KEY_AT.swap(now, Relaxed);
+    if FN_KEY.load(Relaxed) == vk && now.wrapping_sub(last) < 1200 {
+        return true; // still held
+    }
+    FN_KEY.store(0, Relaxed);
+    let (with_fn, win) = (fn_key::take(), down(VK_LWIN) || down(VK_RWIN));
+    if !matches!(vk, 0x30..=0x39 | 0x41..=0x5A) || !(with_fn || win) {
         return false;
     }
     let mut name = String::new();
-    for (v, text) in [(VK_CONTROL, "Ctrl+"), (VK_MENU, "Alt+"), (VK_SHIFT, "Shift+")] {
-        if down(v) {
-            name += text;
-        }
+    let held = [(with_fn, "Fn+"), (down(VK_CONTROL), "Ctrl+"), (down(VK_MENU), "Alt+"), (down(VK_SHIFT), "Shift+"), (win, "Super+")];
+    for (_, text) in held.iter().filter(|(held, _)| *held) {
+        name += text;
     }
-    name += "Super+";
     name.push(vk as u8 as char);
-    let again = COMBO_KEY.swap(vk, Relaxed) == vk;
+    let again = win && COMBO_KEY.swap(vk, Relaxed) == vk;
     if !crate::combo::pressed(name, again) {
         return false;
+    }
+    if with_fn {
+        FN_KEY.store(vk, Relaxed);
     }
     if !again {
         // Win pressed and released alone opens Start: a key that means nothing, in between, says it wasn't alone
         const NO_KEY: VIRTUAL_KEY = 0xE8;
-        send_input(&[key(NO_KEY, 0, 0), key(NO_KEY, 0, KEYEVENTF_KEYUP)]);
+        if win {
+            send_input(&[key(NO_KEY, 0, 0), key(NO_KEY, 0, KEYEVENTF_KEYUP)]);
+        }
         send(Key::Reset);
     }
     true

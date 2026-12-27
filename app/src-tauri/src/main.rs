@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering::Relaxed};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, LogicalPosition, Manager, PhysicalPosition, State, WindowEvent, Wry};
@@ -47,47 +47,125 @@ struct AppState {
     undo: Mutex<Undo>,
 }
 
-/// Ctrl+Z in the main window: the own library and the trash before each change, newest last.
+/// What Ctrl+Z brings back: the own library, the trash and the settings (without "run as administrator": it restarts the app).
+#[derive(Clone)]
+struct Step {
+    lib: Snapshot,
+    trash: Vec<TrashRow>,
+    settings: Settings,
+}
+
+impl Step {
+    fn now(app: &AppHandle, store: &Store) -> Res<Self> {
+        let settings = Settings { run_as_admin: false, ..load_settings(app, store) };
+        Ok(Self { lib: store.sync_snapshot().map_err(err)?, trash: store.trash_rows().map_err(err)?, settings })
+    }
+
+    fn same(&self, other: &Self) -> bool {
+        self.settings == other.settings && self.trash == other.trash && self.lib.same_content(&other.lib)
+    }
+}
+
+/// Ctrl+Z / Ctrl+Y in the main window: how things were before each change, newest last.
 #[derive(Default)]
 struct Undo {
-    steps: Vec<(Snapshot, Vec<TrashRow>)>,
-    /// what the newest step was for: repeated edits of one item (autosave while typing) make one step
-    last_key: String,
+    steps: Vec<Step>,
+    /// what Ctrl+Z took back, until something else changes
+    undone: Vec<Step>,
+    /// what the newest step was for, and when: the same text written a piece at a time (autosave) is one step
+    last: Option<(String, Instant)>,
+    /// Several changes the user made as one (a group moved): Some(true) once it has its step.
+    group: Option<bool>,
 }
 
 const UNDO_STEPS: usize = 50;
+/// After a pause this long, writing more in the same text is another step.
+const UNDO_PAUSE: Duration = Duration::from_secs(60);
 
-/// Call before changing the library (store locked): Ctrl+Z comes back to this state.
-/// A non-empty `key` equal to the previous one adds no step.
-fn remember(state: &AppState, store: &Store, key: &str) {
-    let mut u = state.undo.lock().unwrap();
-    if !key.is_empty() && u.last_key == key {
-        return;
+impl Undo {
+    /// Whether the change about to be made needs a step of its own. `key` = the text being written, "" = anything else.
+    fn wants(&mut self, key: &str) -> bool {
+        let goes_on = !key.is_empty() && self.last.as_ref().is_some_and(|(k, at)| k == key && at.elapsed() < UNDO_PAUSE);
+        self.last = Some((key.to_string(), Instant::now()));
+        !goes_on
+            && match &mut self.group {
+                None => true,
+                Some(had) => !std::mem::replace(had, true),
+            }
     }
-    u.last_key = key.to_string();
-    if let (Ok(lib), Ok(trash)) = (store.sync_snapshot(), store.trash_rows()) {
-        u.steps.push((lib, trash));
-        if u.steps.len() > UNDO_STEPS {
-            u.steps.remove(0);
+
+    fn add(&mut self, step: Step) {
+        self.undone.clear();
+        self.steps.push(step);
+        if self.steps.len() > UNDO_STEPS {
+            self.steps.remove(0);
+        }
+    }
+
+    /// The state to go to. Steps that changed nothing are skipped.
+    fn travel(&mut self, back: bool, now: Step) -> Option<Step> {
+        self.last = None;
+        let (from, to) = if back { (&mut self.steps, &mut self.undone) } else { (&mut self.undone, &mut self.steps) };
+        while let Some(step) = from.pop() {
+            if !step.same(&now) {
+                to.push(now);
+                return Some(step);
+            }
+        }
+        None
+    }
+}
+
+/// Call before changing the library or the settings (store locked): Ctrl+Z comes back to this state.
+fn remember(app: &AppHandle, state: &AppState, store: &Store, key: &str) {
+    let mut u = state.undo.lock().unwrap();
+    if u.wants(key) {
+        if let Ok(step) = Step::now(app, store) {
+            u.add(step);
         }
     }
 }
 
-/// Ctrl+Z: the library (and trash) as before the last change. `false` = nothing left to undo.
+/// `false` = nothing left to undo (or to redo).
+fn travel(app: &AppHandle, state: &AppState, back: bool) -> Res<bool> {
+    let mut store = state.store.lock().unwrap();
+    let now = Step::now(app, &store)?;
+    let settings = now.settings.clone();
+    let Some(step) = state.undo.lock().unwrap().travel(back, now) else { return Ok(false) };
+    store.restore(&step.lib).map_err(err)?;
+    store.set_trash_rows(&step.trash).map_err(err)?;
+    if step.settings != settings {
+        write_settings(app, &store, &step.settings)?;
+    }
+    reload(app, &store)?;
+    Ok(true)
+}
+
 #[tauri::command]
 fn undo(app: AppHandle, state: State<AppState>) -> Res<bool> {
-    let mut store = state.store.lock().unwrap();
-    let Some((lib, trash)) = ({
-        let mut u = state.undo.lock().unwrap();
-        u.last_key.clear();
-        u.steps.pop()
-    }) else {
-        return Ok(false);
-    };
-    store.restore(&lib).map_err(err)?;
-    store.set_trash_rows(&trash).map_err(err)?;
-    reload(&app, &store)?;
-    Ok(true)
+    travel(&app, &state, true)
+}
+
+#[tauri::command]
+fn redo(app: AppHandle, state: State<AppState>) -> Res<bool> {
+    travel(&app, &state, false)
+}
+
+/// The changes between on and off are one step.
+#[tauri::command]
+fn undo_group(state: State<AppState>, on: bool) {
+    state.undo.lock().unwrap().group = on.then_some(false);
+}
+
+/// For `remember`: what an edit of a phrase changes. None = nothing, "" = a step of its own, or the text being written.
+fn edit_key(old: &Entry, new: &Entry) -> Option<String> {
+    let text = [("name", old.name != new.name), ("trigger", old.trigger != new.trigger), ("body", old.body != new.body)];
+    let rest = |e: &Entry| Entry { name: String::new(), trigger: None, body: String::new(), ..e.clone() };
+    if rest(old) != rest(new) {
+        return Some(String::new());
+    }
+    let written: Vec<_> = text.iter().filter(|(_, changed)| *changed).map(|(name, _)| *name).collect();
+    (!written.is_empty()).then(|| format!("e{} {}", old.id, written.join(" ")))
 }
 
 struct Choice {
@@ -147,7 +225,7 @@ struct Library {
     paused: bool,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 struct Settings {
     lang: String,
@@ -238,11 +316,11 @@ fn valid_color(c: &str, follow: bool) -> bool {
 
 fn load_settings(app: &AppHandle, store: &Store) -> Settings {
     let get = |k: &str| store.setting(k).ok().flatten().unwrap_or_default();
-    let or = |v: String, d: &str| if v.is_empty() { d.to_string() } else { v };
+    let or = |k: &str, default: &str| store.setting(k).ok().flatten().unwrap_or_else(|| default.into()); // "" = the user took it off
     Settings {
         lang: get("lang"),
-        popup_hotkey: or(get("popup_hotkey"), DEFAULT_POPUP_HOTKEY),
-        clip_hotkey: or(get("clip_hotkey"), DEFAULT_CLIP_HOTKEY),
+        popup_hotkey: or("popup_hotkey", DEFAULT_POPUP_HOTKEY),
+        clip_hotkey: or("clip_hotkey", DEFAULT_CLIP_HOTKEY),
         shot_area_hotkey: get("shot_area_hotkey"),
         shot_full_hotkey: get("shot_full_hotkey"),
         split_hotkey: get("split_hotkey"),
@@ -314,6 +392,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
     // what the system refuses (it uses the keys itself, or doesn't know Fn) is taken from the keyboard
     let listen = |hk: &str, sc: Shortcut| (!sc.mods.contains(Modifiers::FN) && gs.register(sc).is_ok()) || phrasex_listener::take_combo(hk);
     let mut register = |hk: &str, code| match parse_shortcut(hk) {
+        _ if hk.is_empty() => None, // off
         Some(sc) if listen(hk, sc) => Some(sc.id()),
         _ => {
             settings_failed.get_or_insert(code);
@@ -327,7 +406,7 @@ fn reload(app: &AppHandle, store: &Store) -> Res<(Vec<i64>, Vec<i64>, Option<&'s
         .filter(|(hk, _)| !hk.is_empty())
         .filter_map(|(hk, area)| Some((register(hk, "shot_hotkey_unavailable")?, area)))
         .collect();
-    *state.split_hotkey.lock().unwrap() = if settings.split_hotkey.is_empty() { None } else { register(&settings.split_hotkey, "split_hotkey_unavailable") };
+    *state.split_hotkey.lock().unwrap() = register(&settings.split_hotkey, "split_hotkey_unavailable");
     let in_settings = |id: u32| {
         [&state.popup_hotkey, &state.clip_hotkey, &state.split_hotkey].iter().any(|h| *h.lock().unwrap() == Some(id)) || state.shot_hotkeys.lock().unwrap().contains_key(&id)
     };
@@ -664,22 +743,24 @@ fn save_entry(app: AppHandle, state: State<AppState>, entry: EntryDto) -> Res<i6
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[entry.id], &[entry.folder_id])?;
-    remember(&state, &store, &if entry.id == 0 { String::new() } else { format!("e{}", entry.id) });
     let trigger = entry.trigger.trim();
-    let id = store
-        .save(&Entry {
-            id: entry.id,
-            folder_id: entry.folder_id,
-            name: entry.name.trim().to_string(),
-            trigger: (!trigger.is_empty()).then(|| trigger.to_string()),
-            body: entry.body,
-            mode: if entry.immediate { Mode::Immediate } else { Mode::WordEnd },
-            case_sensitive: entry.case_sensitive,
-            enabled: entry.enabled,
-            hotkey: (!hotkey.is_empty()).then_some(hotkey),
-            color: (!entry.color.is_empty()).then_some(entry.color),
-        })
-        .map_err(err)?;
+    let new = Entry {
+        id: entry.id,
+        folder_id: entry.folder_id,
+        name: entry.name.trim().to_string(),
+        trigger: (!trigger.is_empty()).then(|| trigger.to_string()),
+        body: entry.body,
+        mode: if entry.immediate { Mode::Immediate } else { Mode::WordEnd },
+        case_sensitive: entry.case_sensitive,
+        enabled: entry.enabled,
+        hotkey: (!hotkey.is_empty()).then_some(hotkey),
+        color: (!entry.color.is_empty()).then_some(entry.color),
+    };
+    let old = store.entries().map_err(err)?.into_iter().find(|e| e.id == new.id);
+    if let Some(key) = old.map_or(Some(String::new()), |old| edit_key(&old, &new)) {
+        remember(&app, &state, &store, &key);
+    }
+    let id = store.save(&new).map_err(err)?;
     let (failed, _, _) = reload(&app, &store)?;
     if failed.contains(&id) {
         return Err(format!("hotkey_unavailable:{id}"));
@@ -692,7 +773,7 @@ fn save_entry(app: AppHandle, state: State<AppState>, entry: EntryDto) -> Res<i6
 fn reorder_entries(app: AppHandle, state: State<AppState>, ids: Vec<i64>) -> Res<()> {
     let mut store = state.store.lock().unwrap();
     own_only(&store, &ids, &[])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     store.reorder(&ids).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -705,7 +786,7 @@ fn set_folder_color(app: AppHandle, state: State<AppState>, id: i64, color: Stri
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     store.set_folder_color(id, (!color.is_empty()).then_some(color.as_str())).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -716,7 +797,7 @@ fn set_folder_color(app: AppHandle, state: State<AppState>, id: i64, color: Stri
 fn apply_folder_color(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let folders = store.folders().map_err(err)?;
     let color = folders.iter().find(|f| f.id == id).ok_or("folder_missing")?.color.clone();
     let keep = subtree(&folders.iter().map(|f| (f.id, f.parent_id)).collect::<Vec<_>>(), id);
@@ -734,7 +815,7 @@ fn apply_folder_color(app: AppHandle, state: State<AppState>, id: i64) -> Res<()
 fn sort_folder(app: AppHandle, state: State<AppState>, folder_id: Option<i64>) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[folder_id])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     store.sort_folder(folder_id).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -743,7 +824,7 @@ fn sort_folder(app: AppHandle, state: State<AppState>, folder_id: Option<i64>) -
 fn delete_entry(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[id], &[])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     if let Some(mut e) = store.entries().map_err(err)?.into_iter().find(|e| e.id == id) {
         let (name, parent) = (e.name.clone(), e.folder_id.take());
         let file = snapshot(vec![], vec![e])?;
@@ -757,7 +838,7 @@ fn delete_entry(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
 fn add_folder(app: AppHandle, state: State<AppState>, parent_id: Option<i64>, name: String) -> Res<i64> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[parent_id])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let id = store.add_folder(parent_id, name.trim()).map_err(err)?;
     reload(&app, &store)?;
     Ok(id)
@@ -767,7 +848,7 @@ fn add_folder(app: AppHandle, state: State<AppState>, parent_id: Option<i64>, na
 fn rename_folder(app: AppHandle, state: State<AppState>, id: i64, name: String) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
-    remember(&state, &store, &format!("rf{id}"));
+    remember(&app, &state, &store, &format!("rf{id}"));
     store.rename_folder(id, name.trim()).map_err(err)?;
     reload(&app, &store).map(drop)
 }
@@ -780,7 +861,7 @@ fn set_folder_hotkey(app: AppHandle, state: State<AppState>, id: i64, hotkey: St
     }
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
-    remember(&state, &store, &format!("hf{id}"));
+    remember(&app, &state, &store, "");
     store.set_folder_hotkey(id, Some(hotkey).filter(|h| !h.is_empty())).map_err(err)?;
     let (_, failed, _) = reload(&app, &store)?;
     if failed.contains(&id) {
@@ -793,7 +874,7 @@ fn set_folder_hotkey(app: AppHandle, state: State<AppState>, id: i64, hotkey: St
 fn move_folder(app: AppHandle, state: State<AppState>, id: i64, parent_id: Option<i64>) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id), parent_id])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     if !store.move_folder(id, parent_id).map_err(err)? {
         return Err("folder_loop".into());
     }
@@ -804,7 +885,7 @@ fn move_folder(app: AppHandle, state: State<AppState>, id: i64, parent_id: Optio
 fn delete_folder(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
     own_only(&store, &[], &[Some(id)])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let (file, name, parent) = folder_snapshot(&store, id)?;
     store.add_trash(&name, true, parent, &serde_json::to_string(&file).map_err(err)?).map_err(err)?;
     store.delete_folder(id).map_err(err)?;
@@ -823,28 +904,23 @@ fn settings(app: AppHandle, state: State<AppState>) -> Settings {
     load_settings(&app, &state.store.lock().unwrap())
 }
 
-#[tauri::command]
-fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<()> {
-    let bad = |hk: &str| parse_shortcut(hk).is_none();
-    let optional = [
-        ("shot_area_hotkey", settings.shot_area_hotkey.trim()),
-        ("shot_full_hotkey", settings.shot_full_hotkey.trim()),
-        ("split_hotkey", settings.split_hotkey.trim()),
-    ];
-    if bad(&settings.popup_hotkey) || bad(&settings.clip_hotkey) || optional.iter().any(|(_, hk)| !hk.is_empty() && bad(hk)) {
-        return Err("invalid_hotkey".into());
-    }
-    let store = state.store.lock().unwrap();
+/// Writes them all, except "run as administrator".
+fn write_settings(app: &AppHandle, store: &Store, settings: &Settings) -> Res<()> {
     let synced = |store: &Store| -> Vec<Option<String>> {
         phrasex_store::sync::SYNCED_SETTINGS.iter().map(|k| store.setting(k).ok().flatten()).collect()
     };
-    let before = synced(&store);
+    let before = synced(store);
     let first_run = store.setting("lang").ok().flatten().unwrap_or_default().is_empty();
     store.set_setting("lang", &settings.lang).map_err(err)?;
     store.set_setting("popup_hotkey", settings.popup_hotkey.trim()).map_err(err)?;
     store.set_setting("clip_hotkey", settings.clip_hotkey.trim()).map_err(err)?;
+    let optional = [
+        ("shot_area_hotkey", &settings.shot_area_hotkey),
+        ("shot_full_hotkey", &settings.shot_full_hotkey),
+        ("split_hotkey", &settings.split_hotkey),
+    ];
     for (key, hk) in optional {
-        store.set_setting(key, hk).map_err(err)?;
+        store.set_setting(key, hk.trim()).map_err(err)?;
     }
     store.set_setting("clip_history", if settings.clip_history { "on" } else { "off" }).map_err(err)?;
     store.set_setting("fix_double_caps", if settings.fix_double_caps { "on" } else { "off" }).map_err(err)?;
@@ -861,11 +937,26 @@ fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> 
     store.set_setting("excluded_apps", &apps.join("\n")).map_err(err)?;
     // a real change goes to the user's other PCs on the next sync round; the first start (defaults) never does,
     // or a new PC would overwrite the settings everywhere
-    if !first_run && synced(&store) != before {
+    if !first_run && synced(store) != before {
         store.touch_settings().map_err(err)?;
     }
     let auto = app.autolaunch();
     let _ = if settings.autostart { auto.enable() } else { auto.disable() };
+    Ok(())
+}
+
+#[tauri::command]
+fn save_settings(app: AppHandle, state: State<AppState>, settings: Settings) -> Res<()> {
+    let hotkeys = [&settings.popup_hotkey, &settings.clip_hotkey, &settings.shot_area_hotkey, &settings.shot_full_hotkey, &settings.split_hotkey];
+    if hotkeys.iter().any(|hk| !hk.trim().is_empty() && parse_shortcut(hk).is_none()) {
+        return Err("invalid_hotkey".into());
+    }
+    let store = state.store.lock().unwrap();
+    let old = load_settings(&app, &store);
+    if !old.lang.is_empty() && (Settings { run_as_admin: old.run_as_admin, ..settings.clone() }) != old {
+        remember(&app, &state, &store, "");
+    }
+    write_settings(&app, &store, &settings)?;
     #[cfg(windows)]
     let was_admin = store.setting("run_as_admin").ok().flatten().as_deref() == Some("on");
     #[cfg(windows)]
@@ -1160,7 +1251,7 @@ fn import_snapshot(store: &mut Store, report: &mut ImportReport, file: ExportFil
 fn paste_items(app: AppHandle, state: State<AppState>, folders: Vec<i64>, entries: Vec<i64>, target: Option<i64>) -> Res<ImportReport> {
     let mut store = state.store.lock().unwrap();
     own_only(&store, &[], &[target])?;
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     for id in folders {
         let (file, _, _) = folder_snapshot(&store, id)?;
@@ -1180,7 +1271,7 @@ fn paste_items(app: AppHandle, state: State<AppState>, folders: Vec<i64>, entrie
 fn import_data(app: AppHandle, state: State<AppState>, content: String, file_name: String) -> Res<ImportReport> {
     import_check(&content, &file_name)?;
     let mut store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     let file: Option<ExportFile> = if content.trim_start().starts_with('{') {
         Some(serde_json::from_str(&content).map_err(|_| "import_invalid".to_string())?)
@@ -1249,7 +1340,7 @@ fn trash(state: State<AppState>) -> Res<Vec<TrashDto>> {
 #[tauri::command]
 fn trash_restore(app: AppHandle, state: State<AppState>, id: i64) -> Res<ImportReport> {
     let mut store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let mut report = ImportReport { phrases: 0, folders: 0 };
     let Some((parent, payload)) = store.trash_entry(id).map_err(err)? else { return Ok(report) };
     let file: ExportFile = serde_json::from_str(&payload).map_err(err)?;
@@ -1261,16 +1352,16 @@ fn trash_restore(app: AppHandle, state: State<AppState>, id: i64) -> Res<ImportR
 
 /// Deletes one trashed item for good.
 #[tauri::command]
-fn trash_delete(state: State<AppState>, id: i64) -> Res<()> {
+fn trash_delete(app: AppHandle, state: State<AppState>, id: i64) -> Res<()> {
     let store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     store.take_trash(id).map(drop).map_err(err)
 }
 
 #[tauri::command]
-fn trash_clear(state: State<AppState>) -> Res<()> {
+fn trash_clear(app: AppHandle, state: State<AppState>) -> Res<()> {
     let store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     store.clear_trash().map_err(err)
 }
 
@@ -1335,7 +1426,7 @@ const AUTOCORRECT_IT: &[(&str, &str)] = &[
 #[tauri::command]
 fn install_autocorrect(app: AppHandle, state: State<AppState>) -> Res<usize> {
     let store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let folder = store.add_folder(None, "Autocorrezione").map_err(err)?;
     let mut added = 0;
     for (wrong, right) in AUTOCORRECT_IT {
@@ -1401,7 +1492,7 @@ fn clip_clear(state: State<AppState>) -> Res<()> {
 #[tauri::command]
 fn clip_to_phrase(app: AppHandle, state: State<AppState>, id: i64) -> Res<i64> {
     let store = state.store.lock().unwrap();
-    remember(&state, &store, "");
+    remember(&app, &state, &store, "");
     let text = match store.clip(id).map_err(err)? {
         Some((text, None)) => text,
         _ => return Err("not found".into()), // gone, or a picture
@@ -2055,7 +2146,7 @@ fn main() {
             library, save_entry, delete_entry, add_folder, rename_folder, set_folder_hotkey, reorder_entries, sort_folder, paste_items, set_folder_color, apply_folder_color, move_folder, delete_folder, set_paused,
             settings, save_settings, running_apps, popup_insert, popup_hide, split::split_reveal, split::split_apply, form_pending, form_submit,
             clips, clip_insert, clip_delete, clip_clear, clip_to_phrase, choice_reveal, export_data, import_data, open_backups, install_autocorrect,
-            trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, set_no_expand, set_recording_hotkey,
+            trash, trash_restore, trash_delete, trash_clear, choice_pick, undo, redo, undo_group, set_no_expand, set_recording_hotkey,
             sync_status, sync_login, sync_cancel_login, sync_logout, sync_now, update_available, update_check, update_install, permission_missing, ask_permission
         ])
         .setup(move |app| {
@@ -2178,6 +2269,50 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn undo_goes_back_and_forth_one_change_at_a_time() {
+        use super::{Settings, Step, Undo};
+        let at = |theme: &str| Step { lib: Default::default(), trash: vec![], settings: Settings { theme: theme.into(), ..Default::default() } };
+        let theme = |s: Option<Step>| s.map(|s| s.settings.theme);
+        let mut u = Undo::default();
+        let change = |u: &mut Undo, key: &str, before: &str| {
+            if u.wants(key) {
+                u.add(at(before));
+            }
+        };
+        change(&mut u, "e1 body", "a"); // written in two saves: one step
+        change(&mut u, "e1 body", "a+");
+        change(&mut u, "", "b");
+        change(&mut u, "", "c"); // failed, or changed nothing
+        u.group = Some(false);
+        change(&mut u, "", "c");
+        change(&mut u, "", "c+"); // same group
+        u.group = None;
+        assert_eq!(theme(u.travel(true, at("d"))).as_deref(), Some("c"));
+        assert_eq!(theme(u.travel(true, at("c"))).as_deref(), Some("b"));
+        assert_eq!(theme(u.travel(false, at("b"))).as_deref(), Some("c"), "redo");
+        assert_eq!(theme(u.travel(true, at("c"))).as_deref(), Some("b"));
+        assert_eq!(theme(u.travel(true, at("b"))).as_deref(), Some("a"));
+        assert!(u.travel(true, at("a")).is_none());
+        change(&mut u, "e1 body", "a");
+        assert!(u.travel(false, at("z")).is_none(), "a new change: nothing to redo");
+    }
+
+    #[test]
+    fn only_writing_the_same_text_goes_on_as_one_step() {
+        let old = super::Entry::new(None, "name", "abc", "text");
+        let key = |change: fn(&mut super::Entry)| {
+            let mut new = old.clone();
+            change(&mut new);
+            super::edit_key(&old, &new)
+        };
+        assert_eq!(key(|_| ()), None);
+        assert_eq!(key(|e| e.body.push('x')).as_deref(), Some("e0 body"));
+        assert_eq!(key(|e| e.name.push('x')).as_deref(), Some("e0 name"));
+        assert_eq!(key(|e| e.hotkey = Some("Ctrl+K".into())).as_deref(), Some(""));
+        assert_eq!(key(|e| (e.folder_id, e.body) = (Some(3), "x".into())).as_deref(), Some(""));
+    }
+
     #[cfg(windows)]
     #[test]
     fn task_xml_escapes_and_runs_elevated() {

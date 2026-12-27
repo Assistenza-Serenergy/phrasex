@@ -94,6 +94,17 @@ impl Stamped for SyncSnippet {
 
 impl Library {
     /// Only the examples seeded on first run, never edited: a new PC drops them for the synced library.
+    /// The same folders and phrases, whenever they were changed.
+    pub fn same_content(&self, other: &Self) -> bool {
+        let plain = |l: &Self| {
+            let (mut folders, mut snippets) = (l.folders.clone(), l.snippets.clone());
+            folders.iter_mut().for_each(|f| f.updated_at.clear());
+            snippets.iter_mut().for_each(|s| s.updated_at.clear());
+            (folders, snippets)
+        };
+        plain(self) == plain(other)
+    }
+
     pub fn is_pristine(&self) -> bool {
         self.folders.iter().all(|f| f.updated_at == EPOCH) && self.snippets.iter().all(|s| s.updated_at == EPOCH)
     }
@@ -382,6 +393,7 @@ mod tests {
         s.restore(&before).unwrap();
         let back = s.sync_snapshot().unwrap();
         let names = |l: &Library| l.snippets.iter().map(|x| x.name.clone()).collect::<Vec<_>>();
+        assert!(back.same_content(&before) && !back.same_content(&after) && back != before, "only the stamps differ");
         assert_eq!(names(&back), ["a"]);
         assert_eq!(back.folders.len(), 1);
         assert!(back.tombstones.iter().all(|t| t.uid != before.folders[0].uid), "restored folder not tombstoned");

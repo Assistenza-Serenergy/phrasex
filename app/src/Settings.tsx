@@ -198,8 +198,9 @@ function ListEditor({ items, onChange, parse, placeholder, email, t }: {
   );
 }
 
-export function SettingsView({ initial, onSaved, onImported, update, updating, onUpdate, t }: {
+export function SettingsView({ initial, pending, onSaved, onImported, update, updating, onUpdate, t }: {
   initial: Settings;
+  pending: { current: () => Promise<void> }; // saves what isn't saved yet
   onSaved: (s: Settings) => void;
   onImported: () => void;
   update: string | null;
@@ -235,14 +236,20 @@ export function SettingsView({ initial, onSaved, onImported, update, updating, o
         const back = { ...next, runAsAdmin: prev.runAsAdmin }; // the box goes back, nothing to save again
         last.current = back;
         setS(back);
+      } else if (String(e) === "invalid_hotkey") {
+        last.current = prev; // nothing was saved: the field goes back too
+        if (latest.current === next) setS(prev);
       } else onSaved(next); // saved anyway, only the shortcut registration failed
     }
   }
   const saveRef = useRef(save);
   saveRef.current = save;
+  pending.current = async () => {
+    if (latest.current !== last.current) await saveRef.current(latest.current);
+  };
   useEffect(() => {
     if (s === last.current) return;
-    const id = setTimeout(() => void saveRef.current(s), 600);
+    const id = setTimeout(() => s !== last.current && void saveRef.current(s), 600);
     return () => clearTimeout(id);
   }, [s]);
   // leaving Settings within the 600 ms still saves the last change

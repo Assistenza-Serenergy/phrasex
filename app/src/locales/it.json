@@ -181,6 +181,8 @@
   "copied": "{n} copiati",
   "undone": "Annullato",
   "nothingToUndo": "Niente da annullare",
+  "redone": "Rifatto",
+  "nothingToRedo": "Niente da rifare",
   "pasted": "Incollato",
   "ctxCopy": "Copia",
   "ctxPaste": "Incolla",

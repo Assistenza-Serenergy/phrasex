@@ -15,6 +15,13 @@ function keyName(code: string) {
 /** As the keyboard calls the keys. */
 export const hotkeyText = (hotkey: string) => hotkey.replace("Super", isMac ? "Cmd" : "Win");
 
+/** Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z; with Cmd on a Mac. */
+export function undoKey(e: { key: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): "undo" | "redo" | null {
+  if (e.altKey || (isMac ? !e.metaKey || e.ctrlKey : !e.ctrlKey || e.metaKey)) return null;
+  const k = e.key.toLowerCase();
+  return k === "z" ? (e.shiftKey ? "redo" : "undo") : k === "y" && !e.shiftKey && !isMac ? "redo" : null;
+}
+
 function shortcutFrom(e: KeyboardEvent): string | null {
   if (!e.code || e.code === "Unidentified" || MODIFIER_CODES.has(e.code)) return null;
   const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Super"].filter(Boolean);
@@ -66,9 +73,9 @@ export function HotkeyInput({ value, onChange, onError, leave, placeholder, id }
       onBlur={() => void api.setRecordingHotkey(false).catch((e) => onError?.(e))}
       placeholder={placeholder}
       onKeyDown={(e) => {
-        if (e.key === "Tab") return;
+        if (e.key === "Tab" || undoKey(e)) return;
         e.preventDefault();
-        if (!e.ctrlKey && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) return onChange("");
+        if (!e.ctrlKey && !e.altKey && (e.key === "Backspace" || e.key === "Delete")) return record("");
         const s = shortcutFrom(e);
         if (s) record(s);
       }}

@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState
 import { listen } from "@tauri-apps/api/event";
 import { api, type Entry, type Folder, type Library, type Settings, type SyncStatus, type TrashItem } from "./api";
 import { errText, resolveLang, translator, type Key, type T, isMac, local } from "./i18n";
-import { HotkeyInput, hotkeyText } from "./HotkeyInput";
+import { HotkeyInput, hotkeyText, undoKey } from "./HotkeyInput";
 import { exportLibrary, importPicked, IMPORT_ACCEPT, SettingsView } from "./Settings";
 import logo from "../src-tauri/icons/icon.png";
 import { applyTheme } from "./theme";
@@ -115,7 +115,27 @@ export default function App() {
     return () => void un.then((f) => f());
   }, []);
 
-  async function refresh() {
+  // The text field written in last. Its own Ctrl+Z comes first (a piece of text at a time), until something else changes.
+  const typedIn = useRef<EventTarget | null>(null);
+  const typed = useRef(0);
+  useEffect(() => {
+    const onInput = (e: Event) => {
+      typed.current++;
+      typedIn.current = (e.target as Element).matches("textarea, input:not([type=checkbox])") ? e.target : null;
+    };
+    const onFocus = (e: FocusEvent) => {
+      if (e.target !== typedIn.current) typedIn.current = null;
+    };
+    document.addEventListener("input", onInput, true);
+    document.addEventListener("focusin", onFocus);
+    return () => {
+      document.removeEventListener("input", onInput, true);
+      document.removeEventListener("focusin", onFocus);
+    };
+  }, []);
+
+  async function refresh(autosaved = false) {
+    if (!autosaved) typedIn.current = null;
     const l = await api.library();
     setLib(l);
     return l;
@@ -253,7 +273,7 @@ export default function App() {
           if (draft.hotkey !== selectedEntry?.hotkey) fail(e); // saved, only the shortcut is taken
         }
         setBase(draft); // the draft itself stays as typed: autosave must not touch what is being written
-        l = await refresh();
+        l = await refresh(true);
       }
       if (folderDirty && selectedFolder) {
         if (folderRenamed) await api.renameFolder(selectedFolder.id, folderName);
@@ -267,7 +287,7 @@ export default function App() {
           }
         }
         setFolderBase({ name: folderName, hotkey: folderHotkey });
-        l = await refresh();
+        l = await refresh(true);
         if (warning) fail(warning);
       }
       return l;
@@ -312,11 +332,13 @@ export default function App() {
   async function restoreTrash(ids: number[]) {
     let phrases = 0, folders = 0;
     try {
-      for (const id of ids) {
-        const r = await api.trashRestore(id);
-        phrases += r.phrases;
-        folders += r.folders;
-      }
+      await asOne(async () => {
+        for (const id of ids) {
+          const r = await api.trashRestore(id);
+          phrases += r.phrases;
+          folders += r.folders;
+        }
+      });
       setMsg({ text: t("restored", { phrases, folders }), error: false });
       await refresh();
     } catch (e) {
@@ -327,24 +349,58 @@ export default function App() {
     void loadTrash();
   }
 
-  /** Ctrl+Z: the library and trash as before the last change (deleted, moved, renamed, edited...). */
-  async function undo() {
-    if ((await saveCurrent()) === false) return; // pending edits first: they are a step of their own
+  /** What the user does as one thing is one Ctrl+Z, however many calls it takes. */
+  async function asOne(change: () => Promise<void>) {
+    await api.undoGroup(true);
     try {
-      if (!(await api.undo())) return setMsg({ text: t("nothingToUndo"), error: false });
+      await change();
+    } finally {
+      await api.undoGroup(false);
+    }
+  }
+
+  /** Ctrl+Z: library, trash and settings as before the last change (deleted, moved, renamed, edited...). Ctrl+Y: the opposite. */
+  const pendingSettings = useRef(async () => {});
+  const travel = useRef(async (_: "undo" | "redo") => {});
+  travel.current = async (which) => {
+    if ((await saveCurrent()) === false) {
+      // refused because of the shortcut, so never saved: that is what goes back
+      if (which === "undo" && base) setDraft((d) => d && { ...d, hotkey: base.hotkey });
+      if (which === "undo") setFolderHotkey(folderBase.hotkey);
+      return;
+    }
+    try {
+      await pendingSettings.current();
+      if (!(await api[which]())) return setMsg({ text: t(which === "undo" ? "nothingToUndo" : "nothingToRedo"), error: false });
       applySelection(sel, await refresh());
+      setSettings(await api.settings());
       void loadTrash();
       if (trashSel !== null) setTrashSel("all");
-      setMsg({ text: t("undone"), error: false });
+      setMsg({ text: t(which === "undo" ? "undone" : "redone"), error: false });
     } catch (e) {
       fail(e);
     }
+  };
+  const travelling = useRef(false);
+  async function undoOrRedo(which: "undo" | "redo", el: Element | null) {
+    if (el && el === typedIn.current) {
+      const before = typed.current;
+      document.execCommand(which); // the field's own
+      if (typed.current !== before) return;
+    }
+    if (travelling.current) return; // key held down: one at a time
+    travelling.current = true;
+    await saving.current;
+    await travel.current(which);
+    setTimeout(() => (travelling.current = false), 50); // once what came back is on the page
   }
 
   async function deleteForever(ids: number[] | "all") {
     try {
       if (ids === "all") await api.trashClear();
-      else for (const id of ids) await api.trashDelete(id);
+      else await asOne(async () => {
+        for (const id of ids) await api.trashDelete(id);
+      });
     } catch (e) {
       fail(e);
     }
@@ -392,10 +448,9 @@ export default function App() {
     const items = (group ?? (target ? [target] : [])).filter((i) => !isShared(i));
     if (!items.length) return;
     try {
-      for (const it of items) {
-        if (it.kind === "entry") await api.deleteEntry(it.id);
-        else await api.deleteFolder(it.id);
-      }
+      await asOne(async () => {
+        for (const it of items) await (it.kind === "entry" ? api.deleteEntry(it.id) : api.deleteFolder(it.id));
+      });
       setMulti([]);
       const l = await refresh();
       const fresh = await api.trash();
@@ -412,7 +467,9 @@ export default function App() {
 
   async function undoDelete(ids: number[]) {
     try {
-      for (const id of [...ids].reverse()) await api.trashRestore(id);
+      await asOne(async () => {
+        for (const id of [...ids].reverse()) await api.trashRestore(id);
+      });
       setMsg({ text: t("undone"), error: false });
       await refresh();
     } catch (e) {
@@ -478,8 +535,9 @@ export default function App() {
     };
     if (ctrl && k === "n") return run(() => (e.shiftKey ? newFolder() : newEntry()));
     if (ctrl && k === "f") return run(() => (setView("library"), searchRef.current?.select()));
-    if (el?.closest?.("input, textarea, select, [contenteditable=true]")) return; // text fields keep their own Ctrl+Z
-    if (ctrl && k === "z" && !e.shiftKey && view === "library") return run(() => undo());
+    const back = undoKey(e);
+    if (back) return run(() => undoOrRedo(back, el));
+    if (el?.closest?.("input, textarea, select, [contenteditable=true]")) return;
     if (view !== "library" || trashSel !== null) return;
     // the Mac key that says "delete" is Backspace
     if (e.key === "Delete" || (isMac && e.key === "Backspace")) return run(() => remove(multi.length ? null : sel));
@@ -569,15 +627,17 @@ export default function App() {
     const l = await saveCurrent();
     if (!l) return;
     try {
-      for (const item of items) {
-        if (parentOf(item) === folderId) continue;
-        if (item.kind === "entry") {
-          const e = l.entries.find((x) => x.id === item.id);
-          if (e) await api.saveEntry({ ...e, folderId });
-        } else {
-          await api.moveFolder(item.id, folderId);
+      await asOne(async () => {
+        for (const item of items) {
+          if (parentOf(item) === folderId) continue;
+          if (item.kind === "entry") {
+            const e = l.entries.find((x) => x.id === item.id);
+            if (e) await api.saveEntry({ ...e, folderId });
+          } else {
+            await api.moveFolder(item.id, folderId);
+          }
         }
-      }
+      });
       setMsg({ text: t("moved"), error: false });
     } catch (e) {
       fail(e);
@@ -983,7 +1043,7 @@ export default function App() {
 
         <section className="detail">
           {view === "settings" && settings ? (
-            <SettingsView key={lang} initial={settings} t={t} update={update} updating={updating} onUpdate={installUpdate} onSaved={setSettings} onImported={() => void refresh()} />
+            <SettingsView key={lang} initial={settings} pending={pendingSettings} t={t} update={update} updating={updating} onUpdate={installUpdate} onSaved={(s) => (setSettings(s), void (typedIn.current = null))} onImported={() => void refresh()} />
           ) : trashSel !== null ? (
             <TrashView key={String(trashSel) + trashMulti.join()} items={trash} selected={trashSel} group={trashMulti} onSelect={(w) => void openTrash(w)} onCancelGroup={() => setTrashMulti([])} onRestore={restoreTrash} onDelete={deleteForever} t={t} />
           ) : multi.length > 1 ? (
@@ -1022,10 +1082,10 @@ export default function App() {
                   <ColorPicker
                     value={selectedFolder.color}
                     special={[["", "var(--folder)", t("folderColorDefault")]]}
-                    onChange={(c) => void api.setFolderColor(selectedFolder.id, c).then(refresh).catch(fail)}
+                    onChange={(c) => void api.setFolderColor(selectedFolder.id, c).then(() => refresh()).catch(fail)}
                     t={t}
                   />
-                  <button type="button" title={t("applyColorTip")} onClick={() => void api.applyFolderColor(selectedFolder.id).then(refresh).then(() => setMsg({ text: t("colorApplied"), error: false })).catch(fail)}>
+                  <button type="button" title={t("applyColorTip")} onClick={() => void api.applyFolderColor(selectedFolder.id).then(() => refresh()).then(() => setMsg({ text: t("colorApplied"), error: false })).catch(fail)}>
                     {t("applyColor")}
                   </button>
                 </div>
@@ -1337,14 +1397,8 @@ function Editor({ draft, setDraft, folderOptions, folderColor, readOnly, nameRef
   const set = <K extends keyof Entry>(key: K, value: Entry[K]) => setDraft((d) => d && { ...d, [key]: value });
 
   function insert(token: string) {
-    const ta = bodyRef.current;
-    const start = ta?.selectionStart ?? draft.body.length;
-    const end = ta?.selectionEnd ?? start;
-    set("body", draft.body.slice(0, start) + token + draft.body.slice(end));
-    requestAnimationFrame(() => {
-      ta?.focus();
-      ta?.setSelectionRange(start + token.length, start + token.length);
-    });
+    bodyRef.current?.focus(); // the caret is where it was
+    document.execCommand("insertText", false, token); // keeps Ctrl+Z and fires onChange
   }
 
   return (

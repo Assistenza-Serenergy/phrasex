@@ -181,6 +181,8 @@
   "copied": "{n} copied",
   "undone": "Undone",
   "nothingToUndo": "Nothing to undo",
+  "redone": "Redone",
+  "nothingToRedo": "Nothing to redo",
   "pasted": "Pasted",
   "ctxCopy": "Copy",
   "ctxPaste": "Paste",

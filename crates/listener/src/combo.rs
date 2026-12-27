@@ -1,4 +1,4 @@
-//! Shortcuts the system doesn't give to programs: Win + a letter Windows uses itself, Fn + a letter on a Mac. The keyboard
+//! Shortcuts the system doesn't give to programs: Win + a letter Windows uses itself, Fn + a letter. The keyboard
 //! listener sees them before the system does, so it takes them, and tells the shortcut fields what was pressed.
 //! Written as the fields save them: "Fn+Ctrl+Alt+Shift+Super+K", with only the keys that are held.
 
@@ -38,8 +38,9 @@ fn can_take(hotkey: &str) -> bool {
     let mods: Vec<&str> = mods.split('+').collect();
     simple
         && if cfg!(windows) {
-            // the keyboard keeps Fn to itself, and Win+L locks the computer whatever a program does
-            mods.contains(&"Super") && !mods.contains(&"Fn") && hotkey != "Super+L"
+            // Win+L locks the computer whatever a program does
+            let win = mods.contains(&"Super");
+            (win || mods.contains(&"Fn")) && !(win && key == "L")
         } else {
             mods != ["Shift"]
         }
@@ -48,7 +49,9 @@ fn can_take(hotkey: &str) -> bool {
 /// Called by the listener for a letter or digit pressed with those keys. Returns whether to keep it from everyone else.
 /// `again`: the key is being held down.
 pub(crate) fn pressed(combo: String, again: bool) -> bool {
-    let ours = can_take(&combo) && (RECORDING.load(Relaxed) || TAKEN.lock().unwrap_or_else(|p| p.into_inner()).contains(&combo));
+    // Cmd+Z in a shortcut field takes back the last change, like everywhere in the window: it gets there as a key
+    let undo = cfg!(target_os = "macos") && matches!(combo.as_str(), "Super+Z" | "Shift+Super+Z");
+    let ours = can_take(&combo) && ((RECORDING.load(Relaxed) && !undo) || TAKEN.lock().unwrap_or_else(|p| p.into_inner()).contains(&combo));
     if ours && !again {
         // the listener must answer the system at once
         std::thread::spawn(|| ON_COMBO.get().map(|act| act(combo)));
@@ -64,7 +67,7 @@ mod tests {
     fn takes_only_what_it_can() {
         assert!(can_take("Super+E") && can_take("Ctrl+Super+1"));
         assert!(!can_take("Shift+E") && !can_take("E") && !can_take("Super+F5") && !can_take("Super+"));
-        assert_eq!(can_take("Fn+E"), cfg!(target_os = "macos"));
+        assert!(can_take("Fn+E") && can_take("Fn+L"));
         assert_eq!(can_take("Alt+E"), cfg!(target_os = "macos"));
         assert_eq!(can_take("Super+L"), cfg!(target_os = "macos"));
 
@@ -75,6 +78,7 @@ mod tests {
         assert!(!pressed("Super+E".into(), false));
         record_combos(true);
         assert!(pressed("Super+K".into(), false), "a field is listening");
+        assert_eq!(pressed("Super+Z".into(), false), cfg!(windows), "on a Mac it is undo");
         record_combos(false);
     }
 }
