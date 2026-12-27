@@ -14,15 +14,20 @@ Parla in italiano, in breve. Leggi prima `HANDOFF.md`: valgono le sue regole.
 ## 1. Compila e installa la 0.4.5 su questo Mac
 L'utente vuole che Phrase X si possa compilare anche qui, e che GitHub non la compili più. Lo fa `sh scripts/mac-build.sh`.
 1. `git pull` nella cartella del progetto. Se mancano Xcode command line tools, Rust o Node 24, installali come dice `HANDOFF.md`.
-2. Lancia `sh scripts/mac-build.sh`. Servono tre file, che l'utente pensa siano già su questo Mac: il certificato (nel portachiavi con
-   il nome «Phrase X», oppure `~/.tauri/phrasex-mac.p12`), `app/src-tauri/google-oauth.json` e `app/src-tauri/firebase.json`. Se ne manca
-   uno lo script si ferma e dice quale.
-3. Se manca qualcosa, cercalo per nome (`mdfind -name phrasex-mac.p12`, `mdfind -name google-oauth.json`, `mdfind -name firebase.json`) e
-   copialo al suo posto. Non mostrare mai il contenuto e non metterli mai su GitHub, che è pubblico. Non creare un certificato nuovo:
-   macOS toglierebbe il permesso.
-4. Se non ci sono, di' all'utente quali mancano: sono sul PC Windows, in `%USERPROFILE%\.tauri` e in `app\src-tauri` del progetto, e li
-   deve passare lui, una volta sola. Senza non si può pubblicare. Intanto fai le prove con l'ultima 0.4.5 compilata da GitHub, già
-   firmata: `gh run download 52122567093 --name phrasex-mac --dir ~/Downloads/phrasex-045`.
+2. Prendi i tre file che servono per compilare: il certificato e i due file di Google. Sono su GitHub nella bozza di release
+   «mac-keys», che vede solo l'account dell'utente. Dalla cartella del progetto:
+
+       mkdir -p ~/.tauri && chmod 700 ~/.tauri
+       gh release download mac-keys --repo Assistenza-Serenergy/phrasex --dir ~/.tauri --clobber
+       chmod 600 ~/.tauri/phrasex-mac.p12 ~/.tauri/google-oauth.json ~/.tauri/firebase.json
+       cp ~/.tauri/google-oauth.json ~/.tauri/firebase.json app/src-tauri/
+
+   Restano sul Mac per sempre, in `~/.tauri` e in `app/src-tauri`: servono a ogni compilazione. Non mostrarne il contenuto, non metterli
+   in un commit (il repo è pubblico) e non pubblicare quella bozza.
+3. Lancia `sh scripts/mac-build.sh`. Se dice ancora che manca un file, controlla il passo 2. Non creare un certificato nuovo: macOS
+   toglierebbe il permesso.
+4. Quando ha compilato (l'ultima riga è «Built: ...») e i tre file sono in `~/.tauri`, toglili da GitHub:
+   `gh release delete mac-keys --repo Assistenza-Serenergy/phrasex --yes`. Poi `gh release list` non deve più mostrare «mac-keys».
 5. Alla prima firma macOS chiede la password del Mac: la scrive l'utente e sceglie «Consenti sempre».
 6. Chiudi Phrase X, copia `~/Library/Application Support/PhraseX` sulla Scrivania, sostituisci l'app in Applicazioni con quella
    compilata (lo script ne scrive il percorso alla fine) e aprila. È normale che il portachiavi chieda la password una volta.
@@ -74,7 +79,8 @@ Se l'app si chiude o si blocca:
 2. Di' all'utente com'è andata, in poche righe, e chiedi se pubblicare. Non pubblicare senza il suo sì.
 3. Prepara l'app per tutti i Mac (Intel e Apple): `sh scripts/mac-build.sh --publish`. Fa passare i test, compila e la lascia in una
    bozza di release, che nessuno vede. Vuole tutto già su `main`. Se poi fai un altro push, rilancialo.
-4. Con il sì dell'utente, e quando l'azione «Windows» dello stesso commit è finita bene (`gh run list --limit 4`), pubblica:
+4. Con il sì dell'utente, e quando l'azione «Windows» dello stesso commit è finita bene (`gh run list --limit 4`), pubblica.
+   Se per quel commit non c'è, perché cambiava solo file .md, avviala prima con `gh workflow run windows.yml`:
 
        gh workflow run release.yml -f notes="- Ctrl+Z (Cmd+Z su Mac) annulla ogni modifica fatta in Phrase X, anche alle scorciatoie e alle impostazioni. Ctrl+Y (Cmd+Maiusc+Z) la rifà.
        - Windows: scorciatoie con Fn + una lettera sui portatili MSI.

@@ -30,7 +30,8 @@ Mac, and each must be able to do everything, the other system's version included
 - Release: bump the version in tauri.conf.json, Cargo workspace and app/package.json, push on main; on the Mac
   `sh scripts/mac-build.sh --publish` (runs the tests, builds for every Mac, leaves the app in a draft release); wait for the "Windows"
   action of the same commit; ask the user; then `gh workflow run release.yml -f notes="..."` from either computer: `scripts/release.py`
-  takes the two apps, signs the updates, adds latest.json and publishes the draft. No push in between: both must be of the last commit. The app checks
+  takes the two apps, signs the updates, adds latest.json and publishes the draft. No push in between: both must be of the last commit
+  (one that changes only .md files starts no build: `gh workflow run windows.yml`). The app checks
   `releases/latest/download/latest.json` at start and shows "Aggiorna".
 - After icon changes: `touch app/src-tauri/build.rs app/src-tauri/src/main.rs`. Logo: `app/make-icons.py`
   (user's choice "B": glossy black bubble with the X Holding X from app/x-mark.png); `python scripts/icon-preview.py`
@@ -47,7 +48,8 @@ Mac, and each must be able to do everything, the other system's version included
   there, so the Mac can change, build and release the Windows version too. The Mac app is built only on the user's Mac (user's
   choice, Dec 27, 2026): GitHub's Macs aren't used any more, not even for the tests.
 - Releases are signed on GitHub, where the Google files and the updater key are Actions secrets. The originals, with the certificate,
-  are on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`): never commit or print them.
+  are on the Windows PC (`%USERPROFILE%\.tauri`, `app/src-tauri/*.json`); the Mac has the certificate and the Google files too, in
+  `~/.tauri` (copy the two .json to `app/src-tauri` after a new clone). Never commit or print them.
 - Setting up the Mac: Xcode command line tools, Rust (rustup), Node 24, `gh auth login -s workflow` (the user signs in; without
   that scope a push that touches the actions is refused), clone, `npm ci` in app/. Tests and typecheck as above, with the Mac's PATH.
 - To try the app on the Mac build it there with `sh scripts/mac-build.sh` (only for that Mac's processor). It needs the certificate and
